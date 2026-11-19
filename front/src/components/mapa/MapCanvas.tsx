@@ -3,7 +3,7 @@ import { ALMACENES, GRID_ALTO, GRID_ANCHO, GRILLA_INTERVALO } from '../../config
 import { COLORES_CARGA, COLORES_AVERIA, estadoCarga, COLORES_SEMAFORO, COLORES_TIPO, MAP_THEME, NOMBRES_ESTADO_PEDIDO, NOMBRES_ESTADO_VEHICULO, NOMBRES_TIPO } from '../../config/theme'
 import type { AlmacenSnap, BloqueoSnap, PedidoSnap, Snapshot, TipoVehiculo, VehiculoSnap } from '../../types/snapshot'
 import { readableSimTime } from '../../services/simulationTime'
-import { distanceToSegment, movementPath, pointOnPath, project, remainingPath, unproject, type Point, type Viewport } from './geometry'
+import { distanceToSegment, headingOnPath, movementPath, pointOnPath, project, remainingPath, unproject, type Point, type Viewport } from './geometry'
 
 export interface MapCanvasHandle { center: (x: number, y: number) => void; zoom: (factor: number) => void; reset: () => void }
 /** Capas que el usuario puede ocultar desde la leyenda. */
@@ -30,6 +30,7 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
   const scene = useRef({ snapshot, selectedId, onSelect, capas, seleccionandoPunto, onElegirPunto, onCancelarSeleccion, puntoElegido })
   const motions = useRef(new Map<string, Motion>())
   const lastSnapshotAt = useRef(0)
+  const headings = useRef(new Map<string, Point>())
   const view = useRef<Viewport>({ width: 0, height: 0, scale: 1, offsetX: 0, offsetY: 0 })
   const zoom = useRef(1)
   const focus = useRef<Point>([GRID_ANCHO / 2, GRID_ALTO / 2])
@@ -70,6 +71,7 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
     lastSnapshotAt.current = now
     const next = new Map<string, Motion>()
     const newRun = scene.current.snapshot.runId !== snapshot.runId
+    if (newRun) headings.current.clear()
     for (const vehicle of snapshot.vehiculos) {
       const previous = newRun ? undefined : motions.current.get(vehicle.id)
       const to: Point = [vehicle.x, vehicle.y]
@@ -123,7 +125,8 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
       ctx.beginPath()
       points.forEach((p, i) => { const [x, y] = project(p, v); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y) })
     }
-    function vehicleIcon(vehicle: VehiculoSnap, x: number, y: number, selected: boolean) {
+    /** `heading`: ángulo en pantalla (radianes) hacia donde avanza la unidad; null si no se conoce. */
+    function vehicleIcon(vehicle: VehiculoSnap, x: number, y: number, selected: boolean, heading: number | null) {
       const broken = vehicle.estado === 'AVERIADO'
       const breakdownColor = vehicle.averia ? COLORES_AVERIA[vehicle.averia.tipo] : MAP_THEME.averiado
       const cargoColor = COLORES_CARGA[estadoCarga(vehicle)]
@@ -132,6 +135,18 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
       ctx.beginPath(); ctx.arc(0, 0, selected ? 15 : 12.5, 0, Math.PI * 2)
       ctx.fillStyle = 'white'; ctx.fill(); ctx.strokeStyle = cargoColor; ctx.lineWidth = selected ? 3.2 : 2.4; ctx.stroke()
       ctx.beginPath(); ctx.arc(0, 0, 9.5, 0, Math.PI * 2); ctx.fillStyle = cargoColor; ctx.fill()
+      const moving = vehicle.estado === 'EN_RUTA' || vehicle.estado === 'REGRESANDO'
+      if (heading !== null && moving) {
+        // Punta de flecha en el borde del icono, apuntando hacia donde avanza.
+        ctx.save(); ctx.rotate(heading)
+        const edge = selected ? 15 : 12.5
+        ctx.beginPath(); ctx.moveTo(edge + 5.5, 0); ctx.lineTo(edge - 0.5, -4.2); ctx.lineTo(edge - 0.5, 4.2); ctx.closePath()
+        ctx.fillStyle = cargoColor; ctx.fill(); ctx.strokeStyle = 'white'; ctx.lineWidth = 1; ctx.lineJoin = 'round'; ctx.stroke()
+        ctx.restore()
+      }
+      // El dibujo (de perfil, mirando a la derecha) gira con el rumbo; si va hacia la izquierda se voltea para no quedar boca abajo.
+      ctx.save()
+      if (heading !== null) { ctx.rotate(heading); if (Math.cos(heading) < -1e-6) ctx.scale(1, -1) }
       ctx.strokeStyle = 'white'; ctx.lineWidth = 1.2; ctx.lineJoin = 'round'; ctx.beginPath()
       if (vehicle.tipo === 'AUTO') {
         ctx.moveTo(-6, 3); ctx.lineTo(-6, -2); ctx.lineTo(-4, -5); ctx.lineTo(4, -5); ctx.lineTo(6, -2); ctx.lineTo(6, 3); ctx.closePath()
@@ -143,6 +158,7 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
         if (vehicle.tipo === 'MOTO') { ctx.moveTo(-5, -2); ctx.lineTo(0, -2) }
       }
       ctx.stroke()
+      ctx.restore()
       if (broken) {
         ctx.beginPath(); ctx.arc(9, -9, 6, 0, Math.PI * 2); ctx.fillStyle = 'white'; ctx.fill(); ctx.strokeStyle = breakdownColor; ctx.lineWidth = 1.5; ctx.stroke()
         ctx.fillStyle = breakdownColor; ctx.font = `700 9px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(vehicle.averia?.tipo ?? '!'), 9, -8.5)
@@ -332,7 +348,13 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
           const angle = -Math.PI / 4 + n * 0.75, center = project([atWarehouse.x, atWarehouse.y], v)
           screen = [center[0] + Math.cos(angle) * 34, center[1] + Math.sin(angle) * 34]
         }
-        vehicleIcon(vehicle, screen[0], screen[1], vehicle.id === current.selectedId)
+        // Rumbo: tramo que recorre ahora; si está quieto, el de su ruta anunciada; si no hay, el último conocido.
+        const motion = motions.current.get(vehicle.id)
+        const progress = motion && motion.duration ? (now - motion.start) / motion.duration : 1
+        const dir = (motion && motion.duration && progress < 1 ? headingOnPath(motion.path, progress) : null) ?? headingOnPath(vehicle.ruta, 0)
+        if (dir && (vehicle.estado === 'EN_RUTA' || vehicle.estado === 'REGRESANDO')) headings.current.set(vehicle.id, dir)
+        const known = headings.current.get(vehicle.id)
+        vehicleIcon(vehicle, screen[0], screen[1], vehicle.id === current.selectedId, known ? Math.atan2(-known[1], known[0]) : null)
         hits.push({ hit: { kind: 'vehiculo', item: vehicle }, screen, radius: 15 })
       }
 

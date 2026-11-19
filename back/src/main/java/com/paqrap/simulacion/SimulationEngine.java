@@ -55,7 +55,7 @@ public class SimulationEngine {
     final List<BloqueoSim> bloqueos = new ArrayList<>();
     List<BloqueoSim> bloqueosVigentes = List.of();
     private String firmaBloqueos = "";
-    private final GridPathfinder rutas = new GridPathfinder();
+    final GridPathfinder rutas = new GridPathfinder();
     private int capacidadMaxima;
     /** Reglas de avería, ubicación/capacidad de almacenes y capacidad por tipo de unidad; modificable en caliente. */
     private ConfiguracionCorrida cfg;
@@ -359,8 +359,22 @@ public class SimulationEngine {
         trazarCamino(v, primero.x, primero.y);
     }
 
+    /**
+     * Nodo desde el que se rutea una unidad: el que ocupa si está sobre uno; si va entre dos nodos, el siguiente,
+     * salvo que ese acabe de cerrarse: entonces retrocede al nodo del que venía (nunca entra a un nodo bloqueado).
+     */
+    private int[] origenDeRuta(VehiculoSim v) {
+        boolean enNodo = Math.abs(v.x - Math.rint(v.x)) < 1e-9 && Math.abs(v.y - Math.rint(v.y)) < 1e-9;
+        if (v.camino.isEmpty() || enNodo) return new int[]{v.nodoX(), v.nodoY()};
+        int[] siguiente = v.camino.peekFirst();
+        if (!rutas.estaBloqueado(siguiente[0], siguiente[1])) return siguiente;
+        double dx = siguiente[0] - v.x, dy = siguiente[1] - v.y;
+        if (Math.abs(dx) > 1e-9) return new int[]{(int) (dx > 0 ? Math.floor(v.x) : Math.ceil(v.x)), (int) Math.rint(v.y)};
+        return new int[]{(int) Math.rint(v.x), (int) (dy > 0 ? Math.floor(v.y) : Math.ceil(v.y))};
+    }
+
     private void trazarCamino(VehiculoSim v, int x, int y) {
-        int[] desde = v.camino.isEmpty() ? new int[]{v.nodoX(), v.nodoY()} : v.camino.peekFirst();
+        int[] desde = origenDeRuta(v);
         List<int[]> nodos = rutas.camino(desde[0], desde[1], x, y);
         v.camino.clear();
         v.camino.addAll(nodos);

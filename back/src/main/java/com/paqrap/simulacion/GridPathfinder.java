@@ -29,6 +29,10 @@ final class GridPathfinder {
         cacheDistancias.clear();
     }
 
+    boolean estaBloqueado(int x, int y) {
+        return dentro(x, y) && bloqueado[indice(x, y)];
+    }
+
     /** Camino de nodos desde el origen hasta el destino, ambos incluidos. */
     List<int[]> camino(int x0, int y0, int x1, int y1) {
         x0 = limitarX(x0); x1 = limitarX(x1); y0 = limitarY(y0); y1 = limitarY(y1);

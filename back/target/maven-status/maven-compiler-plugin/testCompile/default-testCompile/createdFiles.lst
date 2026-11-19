@@ -1,3 +1,12 @@
+com\paqrap\simulacion\ConfiguracionCorridaTest$Directo.class
+com\paqrap\simulacion\RendimientoMotorTest.class
+com\paqrap\simulacion\ConfiguracionCorridaTest.class
+com\paqrap\simulacion\BloqueosOperacionDiariaTest$Verificador.class
+com\paqrap\simulacion\BloqueosOperacionDiariaTest.class
 com\paqrap\simulacion\SimulationEngineTest$EjecutorDirecto.class
 com\paqrap\simulacion\SimulationEngineTest.class
 com\paqrap\simulacion\ScenarioStartTimeTest.class
+com\paqrap\simulacion\RendimientoMotorTest$1.class
+com\paqrap\simulacion\RendimientoMotorTest$Directo.class
+com\paqrap\util\AStarGridRouterTest.class
+com\paqrap\simulacion\BloqueosOperacionDiariaTest$EjecutorDirecto.class

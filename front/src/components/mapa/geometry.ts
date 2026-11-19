@@ -31,6 +31,20 @@ export function pointOnPath(path: Point[], progress: number): Point {
   }
   return path[path.length - 1]
 }
+/** Dirección (en ejes de la grilla, unitaria y ortogonal) del tramo que se recorre en el avance indicado; null si no hay tramo. */
+export function headingOnPath(path: Point[], progress: number): Point | null {
+  let remaining = pathLength(path) * Math.max(0, Math.min(1, progress))
+  let last: Point | null = null
+  for (let i = 1; i < path.length; i++) {
+    const from = path[i - 1], to = path[i], length = segmentLength(from, to)
+    if (length <= EPS) continue
+    const dx = to[0] - from[0], dy = to[1] - from[1]
+    last = remaining <= Math.abs(dx) ? [Math.sign(dx), 0] : [0, Math.sign(dy)]
+    if (remaining <= length) return last
+    remaining -= length
+  }
+  return last
+}
 /** Parte de la ruta que falta recorrer desde el avance indicado (el primer punto es la posición actual). */
 export function remainingPath(path: Point[], progress: number): Point[] {
   if (path.length < 2) return path.slice()

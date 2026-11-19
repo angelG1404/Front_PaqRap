@@ -25,6 +25,8 @@
 .scenario-label > i { width: 14px; height: 14px; border: 4px solid #0a3155; border-radius: 50%; background: white; }
 .scenario-label strong { font-size: 12px; display: block; color: #173755; }
 .scenario-label span { display: block; font-size: 9px; margin-top: 3px; color: #748199; }
+.today-badge { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #d3dfec; color: #34506f; background: #f1f6fb; font-size: 11px; font-weight: 600; padding: 4px 9px; border-radius: 5px; white-space: nowrap; }
+.today-badge small { font-weight: 400; color: #70819b; }
 .demo-badge { border: 1px solid #d3dfec; color: #70819b; background: #f8fafc; font-size: 8px; letter-spacing: .6px; padding: 4px 7px; border-radius: 4px; }
 .fleet-counters { margin-left: auto; display: flex; gap: 16px; align-items: center; background: #f4f4f8; padding: 9px 12px; border-radius: 5px; }
 .fleet-counters > span { display: flex; align-items: center; gap: 7px; font-size: 12px; }

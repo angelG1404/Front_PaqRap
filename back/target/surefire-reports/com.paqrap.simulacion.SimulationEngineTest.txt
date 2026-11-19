@@ -1,4 +1,4 @@
 -------------------------------------------------------------------------------
 Test set: com.paqrap.simulacion.SimulationEngineTest
 -------------------------------------------------------------------------------
-Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 34.70 s -- in com.paqrap.simulacion.SimulationEngineTest
+Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 4.646 s -- in com.paqrap.simulacion.SimulationEngineTest

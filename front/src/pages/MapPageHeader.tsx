@@ -9,6 +9,12 @@ import { USE_MOCK } from '../services/api'
 import { Icon } from '../components/Icon'
 import { Ocupacion } from '../components/mapa/Ocupacion'
 
+/** "lunes, 16 de noviembre de 2026" a partir del ISO local del dispositivo. */
+function fechaReal(iso: string): string {
+  const texto = new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  return texto.charAt(0).toUpperCase() + texto.slice(1)
+}
+
 interface Props { snapshot: Snapshot | null; escenario: Snapshot['escenario']; onDetener?: () => void; deteniendo?: boolean; acciones?: ReactNode }
 
 export function MapPageHeader({ snapshot, escenario, onDetener, deteniendo, acciones }: Props) {
@@ -19,7 +25,7 @@ export function MapPageHeader({ snapshot, escenario, onDetener, deteniendo, acci
   return <div className="workspace-header">
     <header className="workspace-navigation">
       <p>{daily ? 'Operación diaria' : 'Módulo de simulación'} <span>/</span> <strong>Mapa en vivo</strong></p>
-      <div>{USE_MOCK && <span className="demo-badge">Demostración</span>}{!daily && <Link to="/simulacion/parametros" className="back-parameters">← Parámetros</Link>}{acciones}</div>
+      <div><span className="today-badge" title="Fecha y hora reales del dispositivo"><time dateTime={ahora}>Hoy · {fechaReal(ahora)}</time><small>{ahora.slice(11, 16)}</small></span>{USE_MOCK && <span className="demo-badge">Demostración</span>}{!daily && <Link to="/simulacion/parametros" className="back-parameters">← Parámetros</Link>}{acciones}</div>
     </header>
     <div className="workspace-overview">
       <div className="workspace-scenario"><h1>{daily ? 'Operación diaria' : escenario === '5D' ? 'Simulación 5D' : 'Colapso logístico'}</h1>
