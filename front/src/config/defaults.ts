@@ -21,7 +21,8 @@ export const MOCK_CONFIG = {
 } as const
 export const MAX_ERRORES_VISIBLES = 5
 export const EXTENSIONES_PEDIDOS = ['.txt', '.csv']
-export const FORMATO_PEDIDO = /^\d{2}d\d{2}h\d{2}m:\d+,\d+,[A-Za-z0-9]+,\d+,\d+$/
+/** ##d##h##m seguido de ":" o ";" y los cinco campos (se separan por "," o ";"). */
+export const FORMATO_PEDIDO = /^(\d{1,2})d(\d{1,3})h(\d{1,3})m\s*[:;]\s*(.+)$/i
 export const FLOTA = [
   { id: 'auto', nombre: 'Auto', cantidad: 10, capacidad: 24, velocidad: 40, costoKm: 8, color: COLORES_TIPO.AUTO },
   { id: 'moto', nombre: 'Moto', cantidad: 15, capacidad: 8, velocidad: 25, costoKm: 6, color: COLORES_TIPO.MOTO },

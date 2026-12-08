@@ -4,6 +4,9 @@ export interface ArchivoPedidosInfo {
   totalPedidos: number
   errores: { linea: number; mensaje: string }[]
   valido: boolean
+  /** Archivo de ventas "ventasAAAAMM": mes de los pedidos ("2026-12") y fecha del primero ("2026-12-01T00:00"). */
+  mes?: string
+  primerPedido?: string
 }
 /** Reglas de los tres tipos de avería (las que registre el operador desde que se aplican). */
 export interface ConfigAverias {
@@ -13,7 +16,7 @@ export interface ConfigAverias {
 }
 /** Ubicación y capacidad de un almacén; la capacidad es null en el central (inventario infinito). */
 export interface ConfigAlmacen { id: string; nombre: string; x: number; y: number; capacidad: number | null }
-/** Capacidad de un tipo de unidad; velocidad y costo se muestran pero no se modifican. */
+/** Capacidad y velocidad (km/h) de un tipo de unidad son parámetros ajustables; el costo se muestra pero no se modifica. */
 export interface ConfigVehiculo { tipo: 'auto' | 'moto' | 'bicicleta'; capacidad: number; velocidadKmH?: number; costoPorKm?: number }
 export interface ConfiguracionCorrida { averias: ConfigAverias; almacenes: ConfigAlmacen[]; vehiculos: ConfigVehiculo[] }
 export interface ParametrosCorrida {
@@ -56,5 +59,8 @@ export interface EstadoSimulacion {
   /** Opcional: bloqueos viales de la simulación (totalPedidos = bloqueos válidos). */
   archivoBloqueos: File | null
   infoArchivoBloqueos: ArchivoPedidosInfo | null
+  /** Opcional: mantenimiento preventivo ("mant preventivo.m1.m2"; totalPedidos = registros válidos). */
+  archivoMantenimiento: File | null
+  infoArchivoMantenimiento: ArchivoPedidosInfo | null
   runIds: { DIARIO?: string; '5D'?: string; COLAPSO?: string }
 }

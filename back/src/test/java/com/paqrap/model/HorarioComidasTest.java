@@ -99,6 +99,35 @@ class HorarioComidasTest {
         assertEquals(16.0, llegadasDos[1], EPS);
     }
 
+    @Test
+    void laUrgenciaSeMideEnHorasDeTrabajoSinContarLasComidas() {
+        // A las 13:00, un pedido que vence a las 16:00 tiene 2 h útiles (el almuerzo no cuenta), no 3.
+        Order alAlmuerzo = new Order("P1", cliente(30, 20), 1, 12.0, 4.0);
+        assertEquals(1.0 + 6.0 / 2.0, Route.pesoUrgencia(alAlmuerzo, 13.0), EPS);
+        // A las 09:00, uno que vence a las 12:00 no cruza ninguna parada: 3 h útiles.
+        Order manana = new Order("P2", cliente(30, 20), 1, 8.0, 4.0);
+        assertEquals(1.0 + 6.0 / 3.0, Route.pesoUrgencia(manana, 9.0), EPS);
+        assertTrue(Route.pesoUrgencia(alAlmuerzo, 13.0) > Route.pesoUrgencia(manana, 9.0),
+                "con el almuerzo de por medio, el mismo plazo de reloj es más urgente");
+    }
+
+    @Test
+    void elPlanificadorOrdenaLasEntregasContandoElAlmuerzo() {
+        // 13:00, un auto en el central (12, 8). URG (20 km) vence a las 15:30; CERCA (4 km) vence a las 20:00.
+        // Sin almuerzo daría igual el orden (CERCA primero llegaría a URG a las 14:42). Con almuerzo, CERCA primero
+        // termina su descarga a las 15:06 y URG llegaría 15:42, tarde; URG primero llega 13:30 y CERCA a las 16:06.
+        Order urg = new Order("URG", cliente(32, 8), 2, 13.0, 2.5);
+        Order cerca = new Order("CERCA", cliente(12, 12), 2, 13.0, 7.0);
+        var auto = new com.paqrap.planificador.VehiculoDisponible("A1", VehicleType.AUTO, "CENTRAL", 12, 8, 13.0);
+        var inst = new com.paqrap.planificador.InstanciaPlanificacion(13.0, List.of(auto), List.of(cerca, urg), List.of());
+        List<com.paqrap.planificador.PlanningAlgorithm> algoritmos = List.of(new com.paqrap.planificador.GreedyPlanner(),
+                new com.paqrap.planificador.AlnsPlanner(200), new com.paqrap.planificador.AtsPlanner(60));
+        for (var alg : algoritmos) {
+            List<Order> ruta = alg.planificar(inst, 1_500).rutas().get("A1");
+            assertEquals(List.of("URG", "CERCA"), ruta.stream().map(Order::getId).toList(), alg.nombre());
+        }
+    }
+
     private static Location cliente(int x, int y) {
         return new Location("c", "c", x, y, Location.LocationType.CUSTOMER);
     }

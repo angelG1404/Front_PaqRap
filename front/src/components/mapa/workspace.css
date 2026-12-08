@@ -117,3 +117,58 @@
 .sort-bar button { flex: 1; padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; color: #44596f; font-size: 11px; white-space: nowrap; }
 .sort-bar button[aria-pressed=true] { background: #123b62; border-color: #123b62; color: #fff; }
 .workspace-scenario .workspace-lunch { color: #075985; background: #e0f2fe; border-radius: 10px; padding: 1px 8px; font-weight: 600; align-self: flex-start; }
+/* Encabezado colapsable: una franja con lo esencial deja más alto para el mapa. */
+.workspace-header [hidden] { display: none !important; }
+.header-toggle { padding: 5px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #23476b; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.header-toggle:hover { background: #eef4fd; }
+.workspace-header.collapsed .workspace-navigation { border-bottom-color: #d9e2ed; padding-top: 6px; padding-bottom: 6px; }
+.header-compact { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; min-width: 0; font-size: 12px; color: #35506f; }
+.header-compact > strong { color: #123b62; font-size: 13px; }
+.header-compact > time { font: 600 12px Consolas, monospace; color: #173d63; }
+.header-compact b { color: #123b62; }
+.header-compact .stop-button { padding: 4px 10px; font-size: 11px; }
+/* Selector de velocidad de la simulación (x160 … x500). */
+.speed-selector { display: flex; flex-direction: column; gap: 6px; padding: 0 20px; border-left: 1px solid #e2e8f0; }
+.speed-selector > span { font-size: 11px; color: #64748b; }
+.speed-selector > div { display: flex; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; }
+.speed-selector button { padding: 4px 8px; border: 0; background: #fff; color: #35506f; font: 600 11px Consolas, monospace; }
+.speed-selector button + button { border-left: 1px solid #e2e8f0; }
+.speed-selector button:hover:not(:disabled) { background: #eef4fd; }
+.speed-selector button[aria-pressed=true] { background: #123b62; color: #fff; }
+.speed-selector button:disabled { cursor: not-allowed; opacity: .6; }
+.speed-selector button[aria-pressed=true]:disabled { opacity: .85; }
+.speed-selector small { color: #b4233a; font-size: 10px; max-width: 260px; }
+.speed-selector.compact { flex-direction: row; align-items: center; padding: 0; border: 0; }
+.speed-selector.compact button { padding: 3px 6px; font-size: 10px; }
+/* Pantalla completa: sin menú de navegación, encabezado plegado y panel derecho oculto. */
+body.mapa-pantalla-completa .sidebar { display: none; }
+body.mapa-pantalla-completa .workspace { margin-left: 0; }
+.map-tools .fullscreen-toggle[aria-pressed=true] { background: #123b62; color: #fff; }
+/* Lista inferior de pedidos por llegar (simulación). */
+.upcoming-orders { flex: 0 0 auto; display: flex; flex-direction: column; max-height: 230px; border-top: 1px solid #c7d0de; background: #fff; }
+.upcoming-orders.closed { max-height: none; }
+.upcoming-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 18px; border: 0; border-bottom: 1px solid #e2e8f0; background: #f8fafc; color: #23476b; text-align: left; font-size: 12px; }
+.upcoming-orders.closed .upcoming-toggle { border-bottom: 0; }
+.upcoming-toggle small { color: #64748b; font-size: 11px; }
+.upcoming-scroll { overflow: auto; min-height: 0; }
+.upcoming-scroll[hidden] { display: none; }
+.upcoming-scroll table { width: 100%; border-collapse: collapse; font-size: 11px; color: #35506f; }
+.upcoming-scroll th { position: sticky; top: 0; padding: 6px 12px; background: #fff; border-bottom: 1px solid #d9e2ed; color: #64748b; font-weight: 600; text-align: left; white-space: nowrap; }
+.upcoming-scroll td { padding: 5px 12px; border-bottom: 1px solid #eef2f7; white-space: nowrap; }
+.upcoming-scroll td:first-child { font-weight: 600; color: #123b62; }
+.upcoming-scroll tbody tr:first-child { background: #eff6ff; }
+.upcoming-scroll tfoot td { position: sticky; bottom: 0; background: #f8fafc; color: #64748b; font-weight: 600; }
+@media (max-width: 700px) {
+  .speed-selector { padding: 0; border: 0; flex-basis: 100%; }
+  .upcoming-orders { max-height: 200px; }
+  .upcoming-toggle { padding: 8px 12px; }
+}
+/* Rescate de paquetes de una unidad averiada */
+.unit-rescue { margin: 6px 0 0; padding: 6px 8px; border-left: 3px solid #0e7490; border-radius: 4px; background: #ecfeff; color: #155e75; font-size: 11px; line-height: 1.5; }
+.incident-rescue { color: #155e75 !important; }
+.incident-rescue.rescue-sin_unidad { color: #b45309 !important; }
+.incident-rescue.rescue-cancelado { color: #64748b !important; }
+
+.unit-maintenance { margin: 6px 0 0; padding: 6px 8px; border-left: 3px solid #7c3aed; border-radius: 4px; background: #f5f3ff; color: #5b21b6; font-size: 11px; line-height: 1.5; }
+.unit-maintenance.next { border-left-color: #c4b5fd; background: #faf5ff; color: #6d28d9; }
+

@@ -2,10 +2,12 @@ package com.paqrap.web.rest;
 
 import com.paqrap.config.ScenarioDefaults;
 import com.paqrap.ingesta.ArchivoBloqueosStore;
+import com.paqrap.ingesta.ArchivoMantenimientoStore;
 import com.paqrap.ingesta.ArchivoPedidosStore;
 import com.paqrap.ingesta.OrderRecordParser;
 import com.paqrap.model.Order;
 import com.paqrap.simulacion.BloqueoSim;
+import com.paqrap.simulacion.MantenimientoSim;
 import com.paqrap.web.dto.ArchivoSubidoDto;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -29,13 +31,39 @@ public class ArchivoController {
     @Autowired
     private ArchivoBloqueosStore bloqueosStore;
 
+    @Autowired
+    private ArchivoMantenimientoStore mantenimientoStore;
+
+    /**
+     * Archivo opcional de mantenimiento preventivo. El nombre del archivo es libre: solo se valida que cada registro
+     * siga el formato aaaammdd:TTNN con una fecha que exista y un tipo de unidad conocido (TA, TM o TB).
+     */
+    @PostMapping("/mantenimientos")
+    public ResponseEntity<ArchivoSubidoDto> subirArchivoMantenimiento(@RequestParam("file") MultipartFile file) {
+        String archivoId = "mnt-" + System.currentTimeMillis();
+        List<String> validas = new ArrayList<>();
+        List<ArchivoSubidoDto.ErrorItem> errores = new ArrayList<>();
+        leerLineas(file, errores, (linea, numero) -> {
+            try {
+                MantenimientoSim.leer(linea);
+                validas.add(linea);
+            } catch (IllegalArgumentException e) {
+                errores.add(new ArchivoSubidoDto.ErrorItem(numero, e.getMessage()));
+            }
+        });
+        mantenimientoStore.guardar(archivoId, validas);
+        return ResponseEntity.ok(new ArchivoSubidoDto(archivoId, validas.size(), errores));
+    }
+
     @PostMapping("/pedidos")
     public ResponseEntity<ArchivoSubidoDto> subirArchivoPedidos(@RequestParam("file") MultipartFile file) {
         String archivoId = "arch-" + System.currentTimeMillis();
         List<Order> pedidos = new ArrayList<>();
         List<ArchivoSubidoDto.ErrorItem> errores = new ArrayList<>();
 
-        OrderRecordParser parser = new OrderRecordParser();
+        // ventasAAAAMM: el día de cada registro es un día de ese mes (12d02h08m de ventas202612 = 12/12/2026 02:08).
+        java.time.YearMonth mes = com.paqrap.ingesta.ArchivoVentas.mesDelNombre(file.getOriginalFilename());
+        OrderRecordParser parser = new OrderRecordParser(mes);
         leerLineas(file, errores, (linea, numero) -> {
             try {
                 pedidos.add(parser.parse(linea));
@@ -44,8 +72,10 @@ public class ArchivoController {
             }
         });
 
-        archivoStore.guardar(archivoId, pedidos);
-        return ResponseEntity.ok(new ArchivoSubidoDto(archivoId, pedidos.size(), errores));
+        archivoStore.guardar(archivoId, pedidos, mes);
+        ArchivoSubidoDto dto = new ArchivoSubidoDto(archivoId, pedidos.size(), errores);
+        dto.setMes(mes == null ? null : mes.toString());
+        return ResponseEntity.ok(dto);
     }
 
     /** Archivo opcional de bloqueos: DDdHHhMMm-DDdHHhMMm:x1,y1,x2,y2,... con tramos horizontales o verticales. */

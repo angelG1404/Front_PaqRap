@@ -118,8 +118,16 @@ class ConfiguracionCorridaTest {
     void moverUnAlmacenMueveSusUnidadesYCambiarSuCapacidadAjustaElStock() {
         SimulationEngine m = motor(null, List.of());
         AlmacenSim este = m.almacenes.stream().filter(a -> a.id.equals("INTERMEDIO_ESTE")).findFirst().orElseThrow();
+        AlmacenSim central = m.almacenes.stream().filter(a -> a.central).findFirst().orElseThrow();
+        // Al inicio todas las unidades están en el central: moverlo las mueve a todas.
+        assertTrue(m.vehiculos.stream().allMatch(v -> v.almacen == central));
+        m.aplicarConfiguracion(new ConfiguracionCorrida(null, List.of(new AlmacenCfg(central.id, null, 15, 10, null)), null));
+        for (VehiculoSim v : m.vehiculos) {
+            assertEquals(15, v.nodoX(), "las unidades estacionadas se mueven con el almacén");
+            assertEquals(10, v.nodoY());
+        }
         List<VehiculoSim> alli = m.vehiculos.stream().filter(v -> v.almacen == este).toList();
-        assertFalse(alli.isEmpty());
+        assertTrue(alli.isEmpty());
 
         m.aplicarConfiguracion(new ConfiguracionCorrida(null, List.of(new AlmacenCfg("INTERMEDIO_ESTE", null, 40, 20, 300)), null));
         assertEquals(40, este.x);
@@ -139,23 +147,27 @@ class ConfiguracionCorridaTest {
 
     @Test
     void lasCapacidadesPorTipoRigenParaLasRutasNuevas() {
-        // Cada bicicleta cargaba 4: con capacidad 9 puede llevar un pedido de 9 en una sola ruta.
+        // Bicicleta con capacidad 9 (la más grande) y autos/motos de 5: el lote es 5, así el pedido de 9 sale en 5 + 4
+        // (dos unidades a la vez, o una bicicleta con ambos lotes).
         ConfiguracionCorrida cfg = ConfiguracionCorrida.combinar(ConfiguracionCorrida.porDefecto(), new ConfiguracionCorrida(
                 null, null, List.of(new VehiculoCfg("auto", 5, null, null), new VehiculoCfg("moto", 5, null, null), new VehiculoCfg("bicicleta", 9, null, null))));
         SimulationEngine m = motor(cfg, pedidos("01d00h00m:30,20,c1,09,36"));
+        assertEquals(5, m.tamanoLote());
         for (int i = 0; i < 200; i++) m.tick(DT);
-        assertEquals(1, m.pedidos.size(), "9 caben en la unidad más grande configurada: sin fraccionar");
+        assertEquals(List.of(4, 5), m.pedidos.values().stream().map(p -> p.cantidad).sorted().toList(), "lotes de 5 + resto");
+        assertEquals(1, m.conteoPedidos().total(), "los lotes cuentan como un solo pedido del cliente");
         assertEquals(9, m.capacidadDe(com.paqrap.model.VehicleType.BICI));
         assertTrue(m.vehiculos.stream().filter(v -> v.tipo == com.paqrap.model.VehicleType.BICI).allMatch(v -> v.tipo.getCapacity() == 4),
                 "el enum base no cambia; la configuración es de la corrida");
 
-        // Reducir las capacidades fracciona un pedido pendiente que ya no cabe.
-        SimulationEngine n = motor(null, pedidos("01d00h00m:30,20,c2,20,36"));
-        n.tick(DT); // el pedido ingresa y queda pendiente
-        assertEquals(1, n.pedidos.size());
-        n.aplicarConfiguracion(new ConfiguracionCorrida(null, null, List.of(new VehiculoCfg("auto", 10, null, null))));
-        assertEquals(10, n.capacidadDe(com.paqrap.model.VehicleType.AUTO));
-        assertEquals(2, n.pedidos.size(), "el pedido de 20 ya no cabe en ninguna unidad (máx. 10) y se fracciona");
+        // Achicar el lote (moto de 5) vuelve a fraccionar los lotes que aún no salieron (entra en el almuerzo: espera el fin).
+        SimulationEngine n = motor(null, pedidos("01d14h10m:30,20,c2,20,36"));
+        n.tick(14.2); // el pedido ingresa en pleno almuerzo: queda sin salir hasta las 15:00
+        assertEquals(List.of(4, 8, 8), n.pedidos.values().stream().map(p -> p.cantidad).sorted().toList(), "lotes de moto (8) + resto");
+        n.aplicarConfiguracion(new ConfiguracionCorrida(null, null, List.of(new VehiculoCfg("moto", 5, null, null))));
+        assertEquals(5, n.capacidadDe(com.paqrap.model.VehicleType.MOTO));
+        assertEquals(List.of(3, 3, 4, 5, 5), n.pedidos.values().stream().map(p -> p.cantidad).sorted().toList(), "cada lote de 8 pasa a 5 + 3");
+        assertEquals(1, n.conteoPedidos().total());
         assertEquals(20, n.pedidos.values().stream().mapToInt(p -> p.cantidad).sum());
         for (int i = 0; i < 100; i++) n.tick(DT);
         assertTrue(n.pedidos.values().stream().allMatch(p -> p.estado != PedidoSim.Estado.PENDIENTE), "las partes se planifican");

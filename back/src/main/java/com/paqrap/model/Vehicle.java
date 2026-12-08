@@ -12,6 +12,8 @@ public class Vehicle {
     private Breakdown activeBreakdown = null;
     /** Capacidad por tipo definida para la corrida; null usa la capacidad base de {@link VehicleType}. */
     private java.util.Map<VehicleType, Integer> capacities;
+    /** Velocidad (km/h) por tipo definida para la corrida; null usa la velocidad base de {@link VehicleType}. */
+    private java.util.Map<VehicleType, Double> speeds;
 
     public Vehicle(String id, VehicleType type, Location startDepot) {
         this.id = id;
@@ -58,7 +60,24 @@ public class Vehicle {
     }
 
     public double getSpeedKmH() {
+        if (speeds != null) {
+            Double configurada = speeds.get(type);
+            if (configurada != null) return configurada;
+        }
         return type.getSpeedKmH();
+    }
+
+    /** Horas de viaje para {@code distanceKm} con la velocidad de la corrida. */
+    public double travelTimeHours(double distanceKm) {
+        return distanceKm / getSpeedKmH();
+    }
+
+    public java.util.Map<VehicleType, Double> getSpeeds() {
+        return speeds;
+    }
+
+    public void setSpeeds(java.util.Map<VehicleType, Double> speeds) {
+        this.speeds = speeds;
     }
 
     public double getCostPerKm() {

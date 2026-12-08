@@ -42,7 +42,7 @@ export function ConfiguracionCorridaModal({ runId, onCerrar }: { runId: string; 
           <AveriasEditor valor={valor.averias} onChange={(averias) => cambiar({ averias })} /></section>
         <section><h3>Almacenes</h3><p className="cfg-note">Al mover un almacén, las unidades estacionadas se mueven con él y las que regresan recalculan su camino. Si la capacidad baja, el stock se ajusta; si sube, se completa en la próxima recarga (23:59:59).</p>
           <AlmacenesEditor valor={valor.almacenes} onChange={(almacenes) => cambiar({ almacenes })} /></section>
-        <section><h3>Capacidad de las unidades</h3><p className="cfg-note">Rige para las rutas que salgan desde que se guarda; la carga que ya va a bordo no cambia. Un pedido pendiente que deje de caber se fracciona.</p>
+        <section><h3>Capacidad y velocidad de las unidades</h3><p className="cfg-note">La capacidad rige para las rutas que salgan desde que se guarda; la carga que ya va a bordo no cambia. La velocidad se aplica de inmediato, también a las unidades en camino, y se replanifica. Un pedido pendiente que deje de caber se fracciona.</p>
           <CapacidadesEditor valor={valor.vehiculos} onChange={(vehiculos) => cambiar({ vehiculos })} /></section>
       </div>}
       {(problema || error) && <p className="register-error" role="alert">{problema ?? error}</p>}

@@ -61,38 +61,34 @@ public class Solution {
                 if (m.vehicleId.equals(v.getId())) return false; // Simple check
             }
             
-            // 3. Ventanas de Tiempo (usando método existente en Route)
-            double[] deliveryTimes = new double[r.getOrders().size()];
-            double lateHours = r.calculateDeliveryTimesAndLateCount(deliveryTimes);
-            if (lateHours > 0) return false;
+            // 3. Ventanas de tiempo: restricción blanda. El atraso se penaliza fuertemente en el fitness
+            //    ({@link Route#costoObjetivo}); si fuera dura, cuando un atraso es inevitable la búsqueda
+            //    descartaría todo vecino y no podría ni siquiera reducirlo.
         }
         return true;
     }
 
-    //CAMBIO ITERACION 01
+    /** Penalidad por pedido que queda sin unidad en este plan (se reintenta en la siguiente planificación). */
+    public static final double PENALIDAD_SIN_ASIGNAR = 50_000.0;
+
     /**
-     * Calcula el fitness: suma de horas de llegada de cada pedido.
+     * Fitness (menor es mejor): suma del {@link Route#costoObjetivo() costo de cada ruta} —atraso, km, salidas y
+     * horas ponderadas por urgencia— más una penalidad por pedido sin asignar. Antes era solo la suma de horas de
+     * llegada, que premiaba repartir un pedido por unidad e ignoraba qué pedidos estaban por vencer.
      */
     public void calculateFitness() {
-        double totalArrivalHours = 0.0;
-        //int vehiclesUsed = 0;
-        
+        double total = 0.0;
+        double ahora = Double.POSITIVE_INFINITY;
         for (Route r : routes) {
-            //if (!r.getOrders().isEmpty()) {
-            //    vehiclesUsed++; // Solo contamos vehículos con carga
-                
-                double[] deliveryTimes = new double[r.getOrders().size()];
-                r.calculateDeliveryTimesAndLateCount(deliveryTimes);
-                for (double time : deliveryTimes) {
-                    totalArrivalHours += time;
-                }
-            }
-        
-        
-        // Penalización por vehículo usado. 
-        //double vehiclePenalty = vehiclesUsed * 5.0; 
-        
-        this.fitness = totalArrivalHours;
+            total += r.costoObjetivo();
+            ahora = Math.min(ahora, r.getStartTimeHours());
+        }
+        // Dejar fuera un pedido por vencer cuesta más que dejar uno holgado: este espera mejor a la próxima planificación.
+        for (Order o : unassignedOrders) {
+            double urgencia = Double.isInfinite(ahora) ? 1.0 : Route.pesoUrgencia(o, ahora);
+            total += PENALIDAD_SIN_ASIGNAR * urgencia + o.getQuantity();
+        }
+        this.fitness = total;
     }
 
     public double getTotalDistanceKm() {

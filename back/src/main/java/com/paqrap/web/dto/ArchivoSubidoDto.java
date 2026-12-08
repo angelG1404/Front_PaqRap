@@ -6,6 +6,8 @@ public class ArchivoSubidoDto {
     private String archivoId;
     private int totalPedidos;
     private List<ErrorItem> errores;
+    /** Mes de los pedidos ("2026-12") si el archivo se llama ventasAAAAMM; null en otro caso. */
+    private String mes;
 
     public ArchivoSubidoDto() {}
 
@@ -20,6 +22,9 @@ public class ArchivoSubidoDto {
 
     public int getTotalPedidos() { return totalPedidos; }
     public void setTotalPedidos(int totalPedidos) { this.totalPedidos = totalPedidos; }
+
+    public String getMes() { return mes; }
+    public void setMes(String mes) { this.mes = mes; }
 
     public List<ErrorItem> getErrores() { return errores; }
     public void setErrores(List<ErrorItem> errores) { this.errores = errores; }

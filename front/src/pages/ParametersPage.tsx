@@ -7,18 +7,27 @@ import { Icon } from '../components/Icon'
 import { OrdersUpload } from '../components/OrdersUpload'
 import { AlmacenesEditor, AveriasEditor } from '../components/ConfiguracionEditores'
 import { validarConfiguracion } from '../services/configuracion'
-import { getEscenariosActivos, iniciarEscenario, subirArchivoBloqueos, subirArchivoPedidos, ApiError } from '../services/api'
+import { getEscenariosActivos, iniciarEscenario, subirArchivoBloqueos, subirArchivoMantenimiento, subirArchivoPedidos, ApiError } from '../services/api'
 import type { EscenarioActivoInfo, ParametrosCorrida } from '../types'
 
 const capacidadDe = (p: ParametrosCorrida, tipo: string) => p.configuracion.vehiculos.find((v) => v.tipo === tipo)?.capacidad ?? NaN
+const velocidadDe = (p: ParametrosCorrida, tipo: string) => p.configuracion.vehiculos.find((v) => v.tipo === tipo)?.velocidadKmH ?? NaN
 
 export function ParametersPage() {
-  const { parametros, setParametros, archivoPedidos, infoArchivoPedidos, archivoBloqueos, infoArchivoBloqueos, setRunId } = useSimulation()
+  const { parametros, setParametros, archivoPedidos, infoArchivoPedidos, archivoBloqueos, infoArchivoBloqueos, archivoMantenimiento, infoArchivoMantenimiento, setRunId } = useSimulation()
   const [draft, setDraft] = useState<ParametrosCorrida>(() => structuredClone(parametros))
   const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [conflictRun, setConflictRun] = useState<EscenarioActivoInfo | null>(null)
+
+  // Archivo ventasAAAAMM: si la fecha de inicio no cae en ese mes, se propone el día del primer pedido.
+  const [mesAplicado, setMesAplicado] = useState<string | null>(null)
+  const mesArchivo = infoArchivoPedidos?.mes ?? null
+  if (mesArchivo && infoArchivoPedidos?.primerPedido && mesArchivo !== mesAplicado) {
+    setMesAplicado(mesArchivo)
+    if (!draft.fechaInicio.startsWith(mesArchivo)) setDraft({ ...draft, fechaInicio: infoArchivoPedidos.primerPedido })
+  }
 
   const [activeRuns, setActiveRuns] = useState<EscenarioActivoInfo[]>([])
   useEffect(() => {
@@ -49,11 +58,16 @@ export function ParametersPage() {
   const thresholdsValid = Number.isFinite(verdeMinPct) && Number.isFinite(ambarMinPct) && ambarMinPct >= 0 && verdeMinPct <= PORCENTAJE_MAXIMO && ambarMinPct < verdeMinPct
   const fleetValid = Object.values(draft.flota).every((n) => Number.isSafeInteger(n) && n >= 0) && total > 0
   const bloqueosValidos = !archivoBloqueos || !!infoArchivoBloqueos?.valido
+  const mantenimientoValido = !archivoMantenimiento || !!infoArchivoMantenimiento?.valido
   const problemaConfiguracion = validarConfiguracion(draft.configuracion)
-  const canStart = (draft.escenario === 'DIARIO' || !!archivoPedidos) && (draft.escenario === 'DIARIO' || !!infoArchivoPedidos?.valido) && bloqueosValidos && thresholdsValid && fleetValid && !problemaConfiguracion && !!draft.fechaInicio
+  const canStart = (draft.escenario === 'DIARIO' || !!archivoPedidos) && (draft.escenario === 'DIARIO' || !!infoArchivoPedidos?.valido) && bloqueosValidos && mantenimientoValido && thresholdsValid && fleetValid && !problemaConfiguracion && !!draft.fechaInicio
 
   function capacidadUnidad(tipo: string, capacidad: number) {
     setDraft((prev) => ({ ...prev, configuracion: { ...prev.configuracion, vehiculos: prev.configuracion.vehiculos.map((v) => v.tipo === tipo ? { ...v, capacidad } : v) } }))
+  }
+
+  function velocidadUnidad(tipo: string, velocidadKmH: number) {
+    setDraft((prev) => ({ ...prev, configuracion: { ...prev.configuracion, vehiculos: prev.configuracion.vehiculos.map((v) => v.tipo === tipo ? { ...v, velocidadKmH } : v) } }))
   }
 
   function threshold(key: 'verdeMinPct' | 'ambarMinPct', value: number) {
@@ -89,11 +103,22 @@ export function ParametersPage() {
         }
         archivoBloqueosId = subida.archivoId
       }
+      let archivoMantenimientoId: string | undefined = undefined
+      if (draft.escenario !== 'DIARIO' && archivoMantenimiento) {
+        const subida = await subirArchivoMantenimiento(archivoMantenimiento)
+        if (subida.errores.length > 0) {
+          setErrorMsg(`El archivo de mantenimiento contiene errores reportados por el backend en las líneas: ${subida.errores.map(e => e.linea).join(', ')}`)
+          setLoading(false)
+          return
+        }
+        archivoMantenimientoId = subida.archivoId
+      }
 
       const res = await iniciarEscenario(draft.escenario, {
         ...draft,
         archivoPedidosId,
         archivoBloqueosId,
+        archivoMantenimientoId,
       })
 
       setRunId(draft.escenario, res.runId)
@@ -126,7 +151,7 @@ export function ParametersPage() {
         <fieldset><legend className="field-label">MODO DE SIMULACIÓN</legend><div className="mode-options">{MODOS.map((mode) => <label key={mode.id} className={`mode-option ${draft.escenario === mode.id ? 'selected' : ''}`}><div><strong>{mode.nombre}</strong><input type="radio" name="escenario" value={mode.id} checked={draft.escenario === mode.id} onChange={() => setDraft({ ...draft, escenario: mode.id })} /></div><p>{mode.descripcion}</p></label>)}</div></fieldset>
 
         <label className="field-label mt-3" htmlFor="algoritmo">ALGORITMO</label><select id="algoritmo" value={draft.algoritmo} onChange={(e) => setDraft({ ...draft, algoritmo: e.target.value as ParametrosCorrida['algoritmo'] })}>{ALGORITMOS.map((algoritmo) => <option key={algoritmo}>{algoritmo}</option>)}</select>
-        <label className="field-label mt-3" htmlFor="fecha">FECHA Y HORA DE INICIO</label><input id="fecha" type="datetime-local" step="60" required value={draft.fechaInicio.length === 10 ? `${draft.fechaInicio}T00:00` : draft.fechaInicio.slice(0, 16)} onChange={(e) => setDraft({ ...draft, fechaInicio: e.target.value })} /><p className="date-hint">El día 01 del archivo corresponde a esta fecha. La corrida comienza a la hora y minuto seleccionados.</p>
+        <label className="field-label mt-3" htmlFor="fecha">FECHA Y HORA DE INICIO</label><input id="fecha" type="datetime-local" step="60" required value={draft.fechaInicio.length === 10 ? `${draft.fechaInicio}T00:00` : draft.fechaInicio.slice(0, 16)} onChange={(e) => setDraft({ ...draft, fechaInicio: e.target.value })} /><p className="date-hint">{mesArchivo ? `Pedidos de ${new Date(`${mesArchivo}-01T00:00`).toLocaleDateString('es-PE', { month: 'long', year: 'numeric' })}: cada pedido aparece en su fecha real (12d02h08m = día 12 a las 02:08). La corrida empieza en esta fecha y hora y toma los pedidos desde ese momento.` : 'Con un archivo ventasAAAAMM cada pedido aparece en su fecha real. Con otro nombre, el día 01 del archivo corresponde a esta fecha.'}</p>
         <div className="horizon"><span>HORIZONTE ESTIMADO</span><strong>{draft.escenario === '5D' ? `${HORIZONTE_5D.dias} días simulados (${HORIZONTE_5D.horas} h)` : draft.escenario === 'COLAPSO' ? 'Hasta el colapso' : 'Continuo'}</strong></div>
       </Card>
     </div>
@@ -138,8 +163,8 @@ export function ParametersPage() {
         {!thresholdsValid && <p className="validation-error">Usa porcentajes entre 0 y {PORCENTAJE_MAXIMO}, con ámbar menor que verde.</p>}
       </Card>
       <Card title="Flota Disponible" subtitle="Parámetros técnicos y capacidades" icon="truck" tone="purple" badge={`${FLOTA.length} Tipos`}>
-        <div className="table-scroll"><table className="fleet-table"><thead><tr><th>TIPO</th><th>CANT.</th><th>CAPACIDAD</th><th>COSTO/KM</th><th>VEL.</th></tr></thead><tbody>{FLOTA.map((vehicle) => <tr key={vehicle.id}><td><span className="vehicle-dot" style={{ background: vehicle.color }} />{vehicle.nombre}</td><td><input type="number" aria-label={`Cantidad de ${vehicle.nombre}`} min={0} step={1} required value={Number.isNaN(draft.flota[vehicle.id]) ? '' : draft.flota[vehicle.id]} onChange={(event) => setDraft({ ...draft, flota: { ...draft.flota, [vehicle.id]: event.target.valueAsNumber } })} /></td><td><input type="number" aria-label={`Capacidad de ${vehicle.nombre}`} min={1} max={1000} step={1} required value={Number.isNaN(capacidadDe(draft, vehicle.id)) ? '' : capacidadDe(draft, vehicle.id)} onChange={(event) => capacidadUnidad(vehicle.id, event.target.valueAsNumber)} /> paq.</td><td>S/ {vehicle.costoKm.toFixed(2)}</td><td>{vehicle.velocidad} km/h</td></tr>)}</tbody></table></div>
-        <p className="note">ⓘ La cantidad de unidades solo se define al inicio de la corrida; la capacidad de cada tipo también se puede cambiar con la corrida en marcha (botón Configuración del mapa).</p><p className="fleet-total"><span>Flota total configurada</span><strong>{Number.isNaN(total) ? '—' : total} unidades</strong></p>
+        <div className="table-scroll"><table className="fleet-table"><thead><tr><th>TIPO</th><th>CANT.</th><th>CAPACIDAD</th><th>COSTO/KM</th><th>VEL.</th></tr></thead><tbody>{FLOTA.map((vehicle) => <tr key={vehicle.id}><td><span className="vehicle-dot" style={{ background: vehicle.color }} />{vehicle.nombre}</td><td><input type="number" aria-label={`Cantidad de ${vehicle.nombre}`} min={0} step={1} required value={Number.isNaN(draft.flota[vehicle.id]) ? '' : draft.flota[vehicle.id]} onChange={(event) => setDraft({ ...draft, flota: { ...draft.flota, [vehicle.id]: event.target.valueAsNumber } })} /></td><td><input type="number" aria-label={`Capacidad de ${vehicle.nombre}`} min={1} max={1000} step={1} required value={Number.isNaN(capacidadDe(draft, vehicle.id)) ? '' : capacidadDe(draft, vehicle.id)} onChange={(event) => capacidadUnidad(vehicle.id, event.target.valueAsNumber)} /> paq.</td><td>S/ {vehicle.costoKm.toFixed(2)}</td><td><input type="number" aria-label={`Velocidad de ${vehicle.nombre}`} min={1} max={120} step={1} required value={Number.isNaN(velocidadDe(draft, vehicle.id)) ? '' : velocidadDe(draft, vehicle.id)} onChange={(event) => velocidadUnidad(vehicle.id, event.target.valueAsNumber)} /> km/h</td></tr>)}</tbody></table></div>
+        <p className="note">ⓘ La cantidad de unidades solo se define al inicio de la corrida; la capacidad y la velocidad de cada tipo también se pueden cambiar con la corrida en marcha (botón Configuración del mapa). Al iniciar, todas las unidades parten del almacén central.</p><p className="fleet-total"><span>Flota total configurada</span><strong>{Number.isNaN(total) ? '—' : total} unidades</strong></p>
         {!fleetValid && <p className="validation-error">Ingresa cantidades enteras no negativas y al menos una unidad.</p>}
       </Card>
       <Card title="Red de Almacenes" subtitle="Ubicación y capacidad editables" icon="warehouse" tone="teal" badge={`${draft.configuracion.almacenes.length} Nodos`}>
@@ -152,6 +177,6 @@ export function ParametersPage() {
       <AveriasEditor valor={draft.configuracion.averias} onChange={(averias) => setDraft({ ...draft, configuracion: { ...draft.configuracion, averias } })} />
       {problemaConfiguracion && <p className="validation-error">{problemaConfiguracion}</p>}
     </Card></div>
-    <div className={`start-panel ${selectedActiveRun ? 'active-run-panel' : ''}`}>{selectedActiveRun ? <><button type="button" className="start-button view-run-button" onClick={() => viewRun(selectedActiveRun)}><Icon name="map" />Ver corrida</button><p>Ya hay una corrida de este escenario en curso.</p></> : <><button type="submit" className="start-button" disabled={!canStart || loading}><Icon name="play" />{loading ? 'Iniciando...' : 'Iniciar Corrida'}<Icon name="arrow" /></button><p className={canStart ? 'ready' : ''}>{canStart ? '✓ Con la configuración validada, puedes iniciar la corrida.' : 'Revisa la configuración y el archivo de pedidos para iniciar la corrida.'}</p></>}</div>
+    <div className={`start-panel ${selectedActiveRun ? 'active-run-panel' : ''}`}>{selectedActiveRun ? <><button type="button" className="start-button view-run-button" onClick={() => viewRun(selectedActiveRun)}><Icon name="map" />Ver corrida</button><p>Ya hay una corrida de este escenario en curso.</p></> : <><button type="submit" className="start-button" disabled={!canStart || loading}><Icon name="play" />{loading ? 'Iniciando...' : 'Iniciar Corrida'}<Icon name="arrow" /></button><p className={canStart ? 'ready' : ''}>{canStart ? '✓ Con la configuración validada, puedes iniciar la corrida.' : 'Revisa la configuración y los archivos de entrada para iniciar la corrida.'}</p></>}</div>
   </form>
 }

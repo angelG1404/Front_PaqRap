@@ -103,3 +103,27 @@ footer { background: white; border-top: 1px solid #dce5f2; padding: 12px 24px; d
 .cfg-modal > footer .secondary-button { margin-top: 0; }
 .cfg-modal > .register-error, .cfg-modal > .register-success { margin: 0 18px 10px; }
 @media (max-width: 720px) { .cfg-averias { grid-template-columns: 1fr; } }
+/* Menú lateral izquierdo colapsable: se reduce a una barra de íconos de 68 px. */
+.sidebar { transition: width .18s ease; }
+.workspace { transition: margin-left .18s ease; }
+.sidebar-toggle { position: absolute; top: 14px; right: 10px; z-index: 1; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 1px solid #3d5a80; border-radius: 6px; background: #1b3659; color: #d6e4f7; font-size: 15px; line-height: 1; cursor: pointer; }
+.sidebar-toggle:hover { background: #2c4b71; color: #fff; }
+.menu-collapsed .sidebar { width: 68px; }
+.menu-collapsed .workspace { margin-left: 68px; }
+.menu-collapsed .sidebar-toggle { position: static; margin: 14px auto 0; }
+.menu-collapsed .brand { padding: 16px 0 0; display: flex; justify-content: center; }
+.menu-collapsed .brand small, .menu-collapsed .nav-label { display: none; }
+.menu-collapsed .brand > span { gap: 0; }
+.menu-collapsed .sidebar nav { padding: 30px 10px; }
+.menu-collapsed .nav-item { position: relative; justify-content: center; padding: 0; }
+.menu-collapsed .nav-item .run-dot { position: absolute; top: 7px; right: 9px; margin: 0 !important; }
+.menu-collapsed .operator { justify-content: center; padding: 18px 0; }
+.menu-collapsed .operator > div { display: none; }
+@media (max-width: 560px) {
+  .sidebar-toggle { display: none; }
+  .menu-collapsed .sidebar { width: 100%; }
+  .menu-collapsed .workspace { margin-left: 0; }
+  .menu-collapsed .brand { padding: 16px 20px 0; display: block; }
+  .menu-collapsed .brand small, .menu-collapsed .nav-label { display: initial; }
+  .menu-collapsed .nav-item { padding: 8px 3px; }
+}

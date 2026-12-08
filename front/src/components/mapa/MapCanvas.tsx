@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import { ALMACENES, GRID_ALTO, GRID_ANCHO, GRILLA_INTERVALO } from '../../config/defaults'
-import { COLORES_CARGA, COLORES_AVERIA, estadoCarga, COLORES_SEMAFORO, COLORES_TIPO, MAP_THEME, NOMBRES_ESTADO_PEDIDO, NOMBRES_TIPO, horaDe, nombreEstadoVehiculo } from '../../config/theme'
+import { COLORES_CARGA, COLORES_AVERIA, etiquetaLote, estadoCarga, COLORES_SEMAFORO, COLORES_TIPO, MAP_THEME, NOMBRES_ESTADO_PEDIDO, NOMBRES_TIPO, horaDe, nombreEstadoVehiculo } from '../../config/theme'
 import type { AlmacenSnap, BloqueoSnap, PedidoSnap, Snapshot, TipoVehiculo, VehiculoSnap } from '../../types/snapshot'
 import { readableSimTime } from '../../services/simulationTime'
 import { distanceToSegment, headingOnPath, movementPath, pointOnPath, project, remainingPath, unproject, type Point, type Viewport } from './geometry'
@@ -30,6 +30,7 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
   const scene = useRef({ snapshot, selectedId, onSelect, capas, seleccionandoPunto, onElegirPunto, onCancelarSeleccion, puntoElegido })
   const motions = useRef(new Map<string, Motion>())
   const lastSnapshotAt = useRef(0)
+  const ritmo = useRef(0)
   const headings = useRef(new Map<string, Point>())
   const view = useRef<Viewport>({ width: 0, height: 0, scale: 1, offsetX: 0, offsetY: 0 })
   const zoom = useRef(1)
@@ -67,7 +68,12 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
   // Cada snapshot nuevo anima a cada unidad desde donde se ve ahora hasta su nueva posición, siguiendo su ruta.
   useEffect(() => {
     const now = performance.now()
-    const interval = lastSnapshotAt.current ? Math.max(250, Math.min(2000, now - lastSnapshotAt.current)) : 0
+    // El servidor no publica con un ritmo exacto (cada tick puede esperar al planificador). Si cada tramo durara justo el
+    // último intervalo, un snapshot que llega tarde dejaría a todas las unidades quietas hasta que llegue: se ve como un tirón.
+    // Se usa el ritmo promedio con un pequeño margen, así el movimiento casi nunca termina antes del siguiente snapshot.
+    const gap = lastSnapshotAt.current ? now - lastSnapshotAt.current : 0
+    if (gap > 0 && gap < 4000) ritmo.current = ritmo.current ? ritmo.current * 0.75 + gap * 0.25 : gap
+    const interval = lastSnapshotAt.current ? Math.max(250, Math.min(2500, (ritmo.current || gap) * 1.2)) : 0
     lastSnapshotAt.current = now
     const next = new Map<string, Motion>()
     const newRun = scene.current.snapshot.runId !== snapshot.runId
@@ -246,11 +252,14 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
         const parada = scene.current.snapshot.paradaComida
         if (item.enParada && parada) rows.push(`Detenida por ${parada.nombre.toLowerCase()} hasta las ${horaDe(parada.fin)}`)
         if (item.averia) rows.push(`Avería tipo ${item.averia.tipo} hasta ${readableSimTime(item.averia.hasta)}`)
-        else if (item.proximaParada) rows.push(`→ ${item.proximaParada.pedidoId} · ETA ${item.proximaParada.eta ? readableSimTime(item.proximaParada.eta) : '—'}`)
+        if (item.mantenimiento) rows.push(`Mantenimiento hasta ${readableSimTime(item.mantenimiento.hasta)}`)
+        if (item.rescatadaPor?.length) rows.push(...item.rescatadaPor.map((r) => r.rescatadorId ? `Rescate: ${r.rescatadorId} va por ${r.cantidad} paq.` : `Rescate: esperando unidad para ${r.cantidad} paq.`))
+        if (item.rescate) rows.push(`Rescate → ${item.rescate.vehiculoAveriadoId} (${item.rescate.x}, ${item.rescate.y}) · ${item.rescate.cantidad} paq.`)
+        else if (!item.averia && !item.mantenimiento && item.proximaParada) rows.push(`→ ${item.proximaParada.pedidoId} · ETA ${item.proximaParada.eta ? readableSimTime(item.proximaParada.eta) : '—'}`)
         else if (item.estado === 'REGRESANDO') rows.push(`→ ${ALMACENES.find((a) => a.id === item.almacenBase)?.nombre ?? item.almacenBase}`)
       } else if (hit.kind === 'pedido') {
         const item = hit.item
-        rows.push(`${item.id} · ${item.cantidad} paq. · ${item.clienteId}`, `${NOMBRES_ESTADO_PEDIDO[item.estado]}${item.vehiculoId ? ` · ${item.vehiculoId}` : ''}`, `Plazo: ${readableSimTime(item.deadline)}`)
+        rows.push(`${item.id} · ${item.cantidad} paq.${etiquetaLote(item) ? ` (${etiquetaLote(item)})` : ''} · ${item.clienteId}`, `${NOMBRES_ESTADO_PEDIDO[item.estado]}${item.vehiculoId ? ` · ${item.vehiculoId}` : ''}`, `Plazo: ${readableSimTime(item.deadline)}`)
         if (item.estado === 'ENTREGADO' && item.entregadoEn) rows.push(`Entregado: ${readableSimTime(item.entregadoEn)}`)
         else if (item.eta) rows.push(`ETA: ${readableSimTime(item.eta)}`)
       } else if (hit.kind === 'almacen') {

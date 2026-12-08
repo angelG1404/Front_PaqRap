@@ -15,6 +15,11 @@ final class PedidoSim {
     final int cantidad;
     final double registroHoras;
     final double deadlineHoras;
+    /** Pedido del cliente al que pertenece; si se fraccionó en lotes, todas sus partes comparten este id. */
+    final String origenId;
+    /** Número de lote (1..partes) y total de lotes del pedido del cliente; 1 de 1 si no se fraccionó. */
+    final int parte;
+    final int partes;
 
     Estado estado = Estado.PENDIENTE;
     String vehiculoId;
@@ -28,9 +33,18 @@ final class PedidoSim {
     Double etaHoras;
     /** Llegada real al cliente (inicio de la entrega); negativo mientras no llega. */
     double llegadaHoras = -1;
+    /** Rescate en curso: el pedido sigue a bordo de una unidad averiada y espera que otra lo recoja. */
+    RescateSim rescate;
 
     PedidoSim(Order order, String clienteId) {
+        this(order, clienteId, order.getId(), 1, 1);
+    }
+
+    PedidoSim(Order order, String clienteId, String origenId, int parte, int partes) {
         this.order = order;
+        this.origenId = origenId;
+        this.parte = parte;
+        this.partes = partes;
         this.id = order.getId();
         this.clienteId = clienteId;
         this.x = (int) Math.round(order.getDestination().getX());
@@ -38,6 +52,11 @@ final class PedidoSim {
         this.cantidad = order.getQuantity();
         this.registroHoras = order.getPlacementTimeHours();
         this.deadlineHoras = order.getDeadlineHours();
+    }
+
+    /** Mismo punto de entrega: las partes de un pedido que viajan juntas se descargan en una sola parada. */
+    boolean mismoPunto(PedidoSim otro) {
+        return otro != null && otro.x == x && otro.y == y;
     }
 
     boolean atrasado(double ahoraHoras) {
@@ -51,5 +70,7 @@ final class PedidoSim {
         almacenDespacho = null;
         despachoHoras = -1;
         etaHoras = null;
+        llegadaHoras = -1;
+        rescate = null;
     }
 }

@@ -11,6 +11,7 @@ import { ALGORITMOS, FLOTA, GRID_ALTO, GRID_ANCHO, UMBRALES_SEMAFORO, crearConfi
 import { BotonConfiguracion } from '../components/ConfiguracionCorridaModal'
 import { Icon } from '../components/Icon'
 import { useSimulation } from '../context/SimulationContext'
+import { useVistaMapa } from '../hooks/useVistaMapa'
 import './operacion-diaria.css'
 
 export function DailyOperationPage() {
@@ -21,6 +22,7 @@ export function DailyOperationPage() {
   const [algoritmo, setAlgoritmo] = useState<'ALNS' | 'ATS'>('ALNS')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [avisoBloqueos, setAvisoBloqueos] = useState<{ texto: string; error: boolean } | null>(null)
+  const vista = useVistaMapa()
 
   // La operación diaria vive en el servidor (arranca sola); cualquier dispositivo se une a la corrida activa.
   useEffect(() => {
@@ -93,10 +95,10 @@ export function DailyOperationPage() {
     </div>
   }
 
-  return <div className="map-page daily-page">
-    <MapPageHeader snapshot={snapshot} escenario="DIARIO" acciones={!USE_MOCK && <><BotonConfiguracion runId={activeRunId} /><label className="upload-pill"><Icon name="upload" />Cargar bloqueos<input type="file" accept=".txt,.csv" className="sr-only" onChange={(e) => { void handleBloqueos(e.target.files?.[0]); e.target.value = '' }} /></label></>} />
+  return <div className={`map-page daily-page ${vista.pantallaCompleta ? 'fullscreen' : ''}`}>
+    <MapPageHeader snapshot={snapshot} escenario="DIARIO" colapsado={vista.encabezadoOculto} onAlternarColapso={vista.alternarEncabezado} acciones={!USE_MOCK && <><BotonConfiguracion runId={activeRunId} /><label className="upload-pill"><Icon name="upload" />Cargar bloqueos<input type="file" accept=".txt,.csv" className="sr-only" onChange={(e) => { void handleBloqueos(e.target.files?.[0]); e.target.value = '' }} /></label></>} />
     {avisoBloqueos && <p role="status" className={`workspace-feedback ${avisoBloqueos.error ? 'error' : ''}`}>{avisoBloqueos.texto}</p>}
-    <MapaEnVivo snapshot={snapshot} estadoConexion={estadoConexion} escenario="DIARIO" etiquetaRegistro="Registrar pedido" seleccionandoPunto={eligiendo} puntoElegido={puntoElegido} onElegirPunto={(pickedX, pickedY) => { setCoordenadas({ x: String(pickedX), y: String(pickedY) }); setEligiendo(false) }} onCancelarSeleccion={() => setEligiendo(false)}
+    <MapaEnVivo snapshot={snapshot} estadoConexion={estadoConexion} escenario="DIARIO" pantallaCompleta={vista.pantallaCompleta} onPantallaCompleta={vista.alternarPantallaCompleta} etiquetaRegistro="Registrar pedido" seleccionandoPunto={eligiendo} puntoElegido={puntoElegido} onElegirPunto={(pickedX, pickedY) => { setCoordenadas({ x: String(pickedX), y: String(pickedY) }); setEligiendo(false) }} onCancelarSeleccion={() => setEligiendo(false)}
       panelRegistrar={<RegistroPedidoForm coordenadas={coordenadas} setCoordenadas={setCoordenadas} eligiendo={eligiendo} onElegir={() => setEligiendo(true)} onCancelar={() => setEligiendo(false)} disponible={disponible} />}
       panelAverias={!USE_MOCK ? <RegistroAveriaForm runId={activeRunId} vehiculos={snapshot?.vehiculos ?? []} disponible={disponible} /> : undefined} />
   </div>

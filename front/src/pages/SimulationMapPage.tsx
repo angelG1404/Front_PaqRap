@@ -9,6 +9,8 @@ import { detenerCorrida, getEscenariosActivos, USE_MOCK } from '../services/api'
 import { readableSimTime } from '../services/simulationTime'
 import { MapPageHeader } from './MapPageHeader'
 import { BotonConfiguracion } from '../components/ConfiguracionCorridaModal'
+import { ProximosPedidos } from '../components/mapa/ProximosPedidos'
+import { useVistaMapa } from '../hooks/useVistaMapa'
 import type { EscenarioActivoInfo } from '../types'
 import './operacion-diaria.css'
 
@@ -27,6 +29,7 @@ export function SimulationMapPage() {
   // El resumen se abre solo al terminar; se recuerda la corrida cuyo resumen el usuario cerró.
   const [resumenCerrado, setResumenCerrado] = useState<string | null>(null)
   const [deteniendo, setDeteniendo] = useState(false)
+  const vista = useVistaMapa()
 
   // Un dispositivo que entra tarde descubre las simulaciones en curso y se une a una.
   useEffect(() => {
@@ -66,8 +69,8 @@ export function SimulationMapPage() {
   const isFinished = snapshot?.estado === 'FINALIZADO' || snapshot?.estado === 'DETENIDA'
   const resumen = snapshot?.resumen
 
-  return <div className="map-page">
-    <MapPageHeader snapshot={snapshot} escenario={selectedRun.escenario} onDetener={USE_MOCK ? undefined : detener} deteniendo={deteniendo} acciones={!USE_MOCK && !terminado ? <BotonConfiguracion runId={selectedRun.runId} /> : undefined} />
+  return <div className={`map-page ${vista.pantallaCompleta ? 'fullscreen' : ''}`}>
+    <MapPageHeader snapshot={snapshot} escenario={selectedRun.escenario} colapsado={vista.encabezadoOculto} onAlternarColapso={vista.alternarEncabezado} onDetener={USE_MOCK ? undefined : detener} deteniendo={deteniendo} acciones={!USE_MOCK && !terminado ? <BotonConfiguracion runId={selectedRun.runId} /> : undefined} />
 
     {activeRuns.length > 1 && <div className="bg-blue-50 border border-blue-200 p-3 mx-6 mt-4 rounded-lg flex items-center justify-between">
       <span className="font-semibold text-blue-900">Múltiples simulaciones en curso:</span>
@@ -88,8 +91,10 @@ export function SimulationMapPage() {
       <button type="button" className="bg-white text-green-700 px-4 py-2 rounded shadow hover:bg-gray-100" onClick={() => setShowSummaryModal(true)}>Ver resumen</button>
     </div>}
 
-    <MapaEnVivo snapshot={snapshot} estadoConexion={estadoConexion} escenario={selectedRun.escenario}
+    <MapaEnVivo snapshot={snapshot} estadoConexion={estadoConexion} escenario={selectedRun.escenario} pantallaCompleta={vista.pantallaCompleta} onPantallaCompleta={vista.alternarPantallaCompleta}
       panelAverias={USE_MOCK ? undefined : <RegistroAveriaForm runId={selectedRun.runId} vehiculos={snapshot?.vehiculos ?? []} disponible={!!snapshot && !terminado} />} />
+
+    <ProximosPedidos snapshot={snapshot} />
 
     {showSummaryModal && resumen && <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 text-gray-800">

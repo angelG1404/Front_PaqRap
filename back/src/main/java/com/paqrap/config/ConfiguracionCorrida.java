@@ -9,7 +9,7 @@ import java.util.Set;
 
 /**
  * Parámetros de una corrida que se pueden definir al iniciarla y modificar mientras corre:
- * reglas de los tres tipos de avería, ubicación y capacidad de los almacenes y capacidad de cada tipo de unidad.
+ * reglas de los tres tipos de avería, ubicación y capacidad de los almacenes y capacidad y velocidad de cada tipo de unidad.
  * Todos los campos son opcionales al recibirlos (configuración parcial); {@link #combinar} la completa con
  * la anterior y {@link #validar} comprueba los rangos. Una configuración combinada nunca tiene nulos.
  */
@@ -34,7 +34,7 @@ public record ConfiguracionCorrida(AveriasCfg averias, List<AlmacenCfg> almacene
     public record AlmacenCfg(String id, String nombre, Integer x, Integer y, Integer capacidad) {
     }
 
-    /** {@code velocidadKmH} y {@code costoPorKm} se informan pero no se modifican. */
+    /** {@code capacidad} y {@code velocidadKmH} son parámetros ajustables; {@code costoPorKm} se informa pero no se modifica. */
     public record VehiculoCfg(String tipo, Integer capacidad, Double velocidadKmH, Double costoPorKm) {
     }
 
@@ -86,7 +86,7 @@ public record ConfiguracionCorrida(AveriasCfg averias, List<AlmacenCfg> almacene
         List<VehiculoCfg> vehiculos = new ArrayList<>();
         for (VehiculoCfg v : base.vehiculos()) {
             VehiculoCfg p = parcial.vehiculos() == null ? null : parcial.vehiculos().stream().filter(x -> v.tipo().equalsIgnoreCase(x.tipo())).findFirst().orElse(null);
-            vehiculos.add(p == null ? v : new VehiculoCfg(v.tipo(), or(p.capacidad(), v.capacidad()), v.velocidadKmH(), v.costoPorKm()));
+            vehiculos.add(p == null ? v : new VehiculoCfg(v.tipo(), or(p.capacidad(), v.capacidad()), or(p.velocidadKmH(), v.velocidadKmH()), v.costoPorKm()));
         }
         if (parcial.vehiculos() != null) {
             for (VehiculoCfg p : parcial.vehiculos()) {
@@ -129,6 +129,7 @@ public record ConfiguracionCorrida(AveriasCfg averias, List<AlmacenCfg> almacene
         }
         for (VehiculoCfg v : vehiculos) {
             if (v.capacidad() < 1 || v.capacidad() > 1000) throw new IllegalArgumentException("Unidad " + v.tipo() + ": la capacidad debe estar entre 1 y 1000 paquetes.");
+            rango("Unidad " + v.tipo() + ": velocidad (km/h)", v.velocidadKmH(), 1, 120);
         }
     }
 
@@ -138,6 +139,10 @@ public record ConfiguracionCorrida(AveriasCfg averias, List<AlmacenCfg> almacene
 
     public AlmacenCfg almacen(String id) {
         return almacenes.stream().filter(a -> a.id().equalsIgnoreCase(id)).findFirst().orElseThrow();
+    }
+
+    public double velocidadDe(String tipo) {
+        return vehiculos.stream().filter(v -> v.tipo().equalsIgnoreCase(tipo)).findFirst().orElseThrow().velocidadKmH();
     }
 
     public int capacidadDe(String tipo) {

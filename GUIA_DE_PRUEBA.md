@@ -12,7 +12,7 @@ WebSocket/STOMP para el mapa en vivo, un motor común para los tres escenarios).
 | Herramienta | Versión | Comprobar |
 |---|---|---|
 | Java (JDK) | 17 o superior (probado con 21) | `java -version` |
-| Maven | 3.9.x | `mvn -v` |
+| Maven | opcional (el proyecto trae `mvnw`) | `.\mvnw -v` |
 | Node.js + npm | Node 20 o superior (probado con 24) | `node -v` |
 
 > **¿No tienes `mvn` en el PATH?** El repositorio hermano `PaqRap-DP1-EQ8H` trae Maven 3.9.6. Desde
@@ -41,7 +41,7 @@ Front_PaqRap/
 
 ```powershell
 cd Front_PaqRap\back
-mvn spring-boot:run
+.\mvnw spring-boot:run
 ```
 
 Espera la línea `Started PaqrapApplication` y luego `Operación diaria iniciada automáticamente.`
@@ -77,7 +77,7 @@ Cada valor se puede cambiar sin editar el archivo: con variable de entorno (colu
 |---|---|---|---|
 | `server.port` | `PORT` | `8081` | Puerto HTTP/WebSocket. (En algunos Windows el 8080 lo ocupa un servicio del sistema.) |
 | `paqrap.sim.factor.5d` | `PAQRAP_FACTOR_5D` | `160` | Minutos simulados por minuto real. 160x → 5 días en **45 min** (el caso pide 30–60). |
-| `paqrap.sim.factor.colapso` | `PAQRAP_FACTOR_COLAPSO` | `480` | Velocidad del escenario de colapso. |
+| `paqrap.sim.factor.colapso` | `PAQRAP_FACTOR_COLAPSO` | `500` | Velocidad inicial del escenario de colapso (durante la simulación se cambia entre x160, x245, x330, x415 y x500). |
 | `paqrap.sim.factor.diario` | `PAQRAP_FACTOR_DIARIO` | `1` | Operación diaria en tiempo real. |
 | `paqrap.plan.intervalo-min.simulacion` | — | `5` | Minutos simulados entre planificaciones por lotes. |
 | `paqrap.plan.limite-ms` | — | `1500` | Tiempo real máximo de cada ejecución de ALNS/ATS. |
@@ -88,7 +88,7 @@ Cada valor se puede cambiar sin editar el archivo: con variable de entorno (colu
 **Prueba rápida de la 5D** (5 días en ~5 minutos), en PowerShell:
 
 ```powershell
-$env:PAQRAP_FACTOR_5D = "1440"; mvn spring-boot:run
+$env:PAQRAP_FACTOR_5D = "1440"; .\mvnw spring-boot:run
 ```
 
 o con el JAR: `java -jar target\paqrap-back-1.0.0.jar --paqrap.sim.factor.5d=1440`.
@@ -127,7 +127,7 @@ operación diaria, el día 01 es **hoy**.
 
 ```powershell
 cd Front_PaqRap\back
-mvn test
+.\mvnw test
 ```
 
 `SimulationEngineTest` corre el motor sin Spring y verifica: la 5D completa con `ventas.txt` +

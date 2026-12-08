@@ -3,6 +3,7 @@ package com.paqrap.web.rest;
 import com.paqrap.config.ConfiguracionCorrida;
 import com.paqrap.config.ScenarioDefaults;
 import com.paqrap.ingesta.ArchivoBloqueosStore;
+import com.paqrap.ingesta.ArchivoMantenimientoStore;
 import com.paqrap.ingesta.ArchivoPedidosStore;
 import com.paqrap.model.Order;
 import com.paqrap.simulacion.Corrida;
@@ -36,11 +37,16 @@ public class EscenarioController {
     @Autowired
     private ArchivoBloqueosStore bloqueosStore;
 
+    @Autowired
+    private ArchivoMantenimientoStore mantenimientoStore;
+
     @PostMapping("/{tipo}/iniciar")
     public ResponseEntity<?> iniciarEscenario(@PathVariable String tipo, @RequestBody ParametrosCorridaDto params) {
         try {
             List<Order> pedidos = List.of();
+            java.time.YearMonth mesPedidos = null;
             if (params.getArchivoPedidosId() != null) {
+                mesPedidos = archivoStore.mes(params.getArchivoPedidosId());
                 pedidos = archivoStore.obtener(params.getArchivoPedidosId());
                 if (pedidos == null) return error(HttpStatus.NOT_FOUND, "NOT_FOUND", "El archivo de pedidos ya no está disponible; súbelo de nuevo.");
             }
@@ -49,7 +55,12 @@ public class EscenarioController {
                 bloqueos = bloqueosStore.obtener(params.getArchivoBloqueosId());
                 if (bloqueos == null) return error(HttpStatus.NOT_FOUND, "NOT_FOUND", "El archivo de bloqueos ya no está disponible; súbelo de nuevo.");
             }
-            Corrida corrida = scenarioRunner.iniciarCorrida(tipo, params, pedidos, bloqueos);
+            List<String> mantenimientos = List.of();
+            if (params.getArchivoMantenimientoId() != null) {
+                mantenimientos = mantenimientoStore.obtener(params.getArchivoMantenimientoId());
+                if (mantenimientos == null) return error(HttpStatus.NOT_FOUND, "NOT_FOUND", "El archivo de mantenimiento ya no está disponible; súbelo de nuevo.");
+            }
+            Corrida corrida = scenarioRunner.iniciarCorrida(tipo, params, pedidos, mesPedidos, bloqueos, mantenimientos);
             return ResponseEntity.ok(new EscenarioActivoDto(corrida.getRunId(), corrida.getEscenario(), corrida.getEstado(), corrida.getTopic()));
         } catch (IllegalStateException e) {
             return error(HttpStatus.CONFLICT, "CONFLICT", e.getMessage());
@@ -75,6 +86,21 @@ public class EscenarioController {
         Corrida c = scenarioRunner.detener(runId);
         if (c == null) return error(HttpStatus.NOT_FOUND, "NOT_FOUND", "Corrida no encontrada");
         return ResponseEntity.ok(new EscenarioActivoDto(c.getRunId(), c.getEscenario(), c.getEstado(), c.getTopic()));
+    }
+
+    /** Velocidad de una simulación en curso: { "factor": 160 | 245 | 330 | 415 | 500 }. Responde con el snapshot actualizado. */
+    @PutMapping("/{runId}/velocidad")
+    public ResponseEntity<?> cambiarVelocidad(@PathVariable String runId, @RequestBody Map<String, Object> body) {
+        try {
+            int factor = (int) Math.round(Double.parseDouble(String.valueOf(body.get("factor"))));
+            Corrida c = scenarioRunner.cambiarVelocidad(runId, factor);
+            if (c == null) return error(HttpStatus.NOT_FOUND, "NOT_FOUND", "Corrida no encontrada");
+            return ResponseEntity.ok(SnapshotMapper.map(c));
+        } catch (IllegalStateException e) {
+            return error(HttpStatus.CONFLICT, "CONFLICT", e.getMessage());
+        } catch (Exception e) {
+            return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", e.getMessage());
+        }
     }
 
     /** Avería en caliente: { "vehiculoId": "TA01", "tipo": 1 | 2 | 3 }. Sus pedidos pendientes se reasignan. */

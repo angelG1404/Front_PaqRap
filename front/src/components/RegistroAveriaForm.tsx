@@ -14,7 +14,8 @@ export function RegistroAveriaForm({ runId, vehiculos, disponible }: Props) {
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState('')
   const [confirmacion, setConfirmacion] = useState<AveriaRegistrada | null>(null)
-  const operativos = vehiculos.filter((v) => v.estado !== 'AVERIADO')
+  // Una unidad en mantenimiento preventivo ya está fuera de servicio: no se le registran averías.
+  const operativos = vehiculos.filter((v) => v.estado !== 'AVERIADO' && v.estado !== 'MANTENIMIENTO')
   const averiados = vehiculos.filter((v) => v.estado === 'AVERIADO')
 
   async function submit(event: FormEvent<HTMLFormElement>) {

@@ -367,8 +367,9 @@ class ParadasComidaTest {
 
     private static SimulationEngine motor(Map<String, Integer> flota, String algoritmo, List<Order> pedidos, List<BloqueoSim> bloqueos) {
         ScenarioConfig config = new ScenarioConfig(ScenarioConfig.SIM_5D, 160, 5, 400, 250, 60, 60, 30);
-        return new SimulationEngine(config, AlgorithmSelector.seleccionar(algoritmo, 250), new EjecutorDirecto(),
+        SimulationEngine motor = new SimulationEngine(config, AlgorithmSelector.seleccionar(algoritmo, 250), new EjecutorDirecto(),
                 LocalDate.of(2026, 1, 1).atStartOfDay(), 0, flota, pedidos, bloqueos);
+        return motor;
     }
 
     private static List<Order> pedidos(String archivo) throws IOException {

@@ -39,11 +39,11 @@ export function AlmacenesEditor({ valor, onChange }: { valor: ConfigAlmacen[]; o
   </tbody></table></div>
 }
 
-/** Capacidad (paquetes) de cada tipo de unidad; velocidad y costo por km son del enunciado y no se editan. */
+/** Capacidad (paquetes) y velocidad (km/h) de cada tipo de unidad; el costo por km es del enunciado y no se edita. */
 export function CapacidadesEditor({ valor, onChange }: { valor: ConfigVehiculo[]; onChange: (v: ConfigVehiculo[]) => void }) {
-  return <div className="table-scroll"><table className="fleet-table cfg-table"><thead><tr><th>TIPO</th><th>CAPACIDAD (paq.)</th><th>VEL.</th><th>COSTO/KM</th></tr></thead><tbody>
+  return <div className="table-scroll"><table className="fleet-table cfg-table"><thead><tr><th>TIPO</th><th>CAPACIDAD (paq.)</th><th>VEL. (km/h)</th><th>COSTO/KM</th></tr></thead><tbody>
     {valor.map((v) => <tr key={v.tipo}><td>{NOMBRES_TIPO[v.tipo.toUpperCase() as keyof typeof NOMBRES_TIPO]}</td>
       <td><Numero etiqueta={`Capacidad de ${v.tipo}`} valor={v.capacidad} min={1} max={1000} onChange={(c) => onChange(valor.map((x) => x.tipo === v.tipo ? { ...x, capacidad: c } : x))} /></td>
-      <td>{v.velocidadKmH ?? '—'} km/h</td><td>S/ {(v.costoPorKm ?? 0).toFixed(2)}</td></tr>)}
+      <td><Numero etiqueta={`Velocidad de ${v.tipo}`} valor={v.velocidadKmH ?? NaN} min={1} max={120} onChange={(k) => onChange(valor.map((x) => x.tipo === v.tipo ? { ...x, velocidadKmH: k } : x))} /> km/h</td><td>S/ {(v.costoPorKm ?? 0).toFixed(2)}</td></tr>)}
   </tbody></table></div>
 }

@@ -35,6 +35,13 @@ export function IncidenciasPanel({ snapshot, onSelect }: { snapshot: Snapshot | 
           {a.tipo !== 1 && <span>Remolque al central: {a.remolcada ? `realizado (${hora(a.remolqueEn)})` : `programado ${hora(a.remolqueEn)}`}</span>}
           {a.resueltaEn && <span>Resuelta: {hora(a.resueltaEn)}</span>}
           <span>Pedidos reasignados: {a.pedidosReasignados}</span>
+          {a.rescates?.map((r) => <span key={r.id} className={`incident-rescue rescue-${r.estado.toLowerCase()}`}>
+            Rescate {r.id}: {r.cantidad} paq. ({r.pedidos.join(', ')}) · {r.estado === 'SIN_UNIDAD' ? 'esperando unidad con espacio'
+              : r.estado === 'EN_CAMINO' ? `${r.rescatadorId} va en camino`
+              : r.estado === 'TRANSBORDANDO' ? `${r.rescatadorId} transbordando`
+              : r.estado === 'RECOGIDO' ? `recogido por ${r.rescatadorId} ${hora(r.recogidoEn)}`
+              : r.motivoCancelacion ?? 'cancelado'}
+          </span>)}
           <span className="incident-rule">{NOMBRES_AVERIA[a.tipo]}</span>
         </span>
       </button>)}

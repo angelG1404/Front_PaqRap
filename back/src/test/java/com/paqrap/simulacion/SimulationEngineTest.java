@@ -86,9 +86,12 @@ class SimulationEngineTest {
         var info = motor.registrarAveria(averiado.id, 2);
         assertEquals(VehiculoSim.Estado.AVERIADO, averiado.estado);
         assertTrue((int) info.get("pedidosReasignados") >= 1);
-        assertTrue(suyos.stream().allMatch(p -> p.estado == PedidoSim.Estado.PENDIENTE));
-        assertTrue(suyos.stream().allMatch(p -> p.almacenDespacho == null),
-                "Un pedido liberado no debe seguir figurando en tránsito desde su antiguo almacén");
+        // Los paquetes ya iban a bordo: no vuelven al almacén, otra unidad con espacio va a recogerlos.
+        assertTrue(suyos.stream().allMatch(p -> p.estado == PedidoSim.Estado.EN_RUTA && p.rescate != null),
+                "los pedidos a bordo quedan en rescate");
+        assertTrue(suyos.stream().allMatch(p -> averiado.almacen.id.equals(p.almacenDespacho)),
+                "siguen en tránsito desde el almacén del que salieron");
+        assertTrue(suyos.stream().noneMatch(p -> averiado.id.equals(p.vehiculoId)), "ya tienen unidad rescatadora");
         assertThrows(IllegalStateException.class, () -> motor.registrarAveria(averiado.id, 1));
 
         for (int i = 0; i < 95; i++) motor.tick(DT_5D); // ~4,2 h

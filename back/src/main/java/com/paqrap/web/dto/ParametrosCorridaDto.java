@@ -7,12 +7,17 @@ public class ParametrosCorridaDto {
     private String fechaInicio;
     private String archivoPedidosId;
     private String archivoBloqueosId;
+    /** Archivo opcional de mantenimiento preventivo ("mant preventivo.m1.m2"). */
+    private String archivoMantenimientoId;
     private Map<String, Integer> flota;
     /** Reglas de avería, almacenes y capacidades de unidad; opcional y parcial (lo omitido usa los valores por defecto). */
     private com.paqrap.config.ConfiguracionCorrida configuracion;
     private Map<String, Double> umbralesSemaforo;
 
     public ParametrosCorridaDto() {}
+
+    public String getArchivoMantenimientoId() { return archivoMantenimientoId; }
+    public void setArchivoMantenimientoId(String archivoMantenimientoId) { this.archivoMantenimientoId = archivoMantenimientoId; }
 
     public String getAlgoritmo() { return algoritmo; }
     public void setAlgoritmo(String algoritmo) { this.algoritmo = algoritmo; }

@@ -9,7 +9,7 @@ import java.util.List;
 /** Estado vivo de una unidad de la flota: posición (puede ser fraccionaria dentro de un tramo), camino y paradas. */
 final class VehiculoSim {
 
-    enum Estado { LIBRE, EN_RUTA, ATENDIENDO, REGRESANDO, AVERIADO }
+    enum Estado { LIBRE, EN_RUTA, ATENDIENDO, REGRESANDO, AVERIADO, MANTENIMIENTO }
 
     final String id;
     final VehicleType tipo;
@@ -41,6 +41,10 @@ final class VehiculoSim {
     double remolqueEn = -1;
     /** Avería en curso (con todos sus atributos); null si la unidad no está averiada. */
     AveriaSim averia;
+    /** Rescate que esta unidad está haciendo (va hacia una averiada o transborda sus paquetes); null si ninguno. */
+    RescateSim rescate;
+    /** Mantenimiento preventivo en curso (incluye el regreso forzado al central); null si no tiene. */
+    MantenimientoSim mantenimiento;
 
     VehiculoSim(String id, VehicleType tipo, AlmacenSim almacen) {
         this.id = id;

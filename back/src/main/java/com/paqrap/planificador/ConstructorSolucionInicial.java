@@ -9,13 +9,11 @@ import java.util.List;
 
 /**
  * Solución inicial por inserción EDF (Earliest Deadline First) que respeta la hora y el almacén
- * desde los que cada vehículo queda disponible. A diferencia de {@code InitialSolutionBuilder},
- * evalúa cada inserción con la llegada real de la ruta para priorizar la entrega en plazo.
+ * desde los que cada vehículo queda disponible. Los pedidos más próximos a vencer se insertan primero y cada
+ * inserción se evalúa con {@link Route#costoObjetivo()}: si el pedido cabe y llega a tiempo, conviene sumarlo a
+ * un viaje que ya sale (varios pedidos por viaje) antes que sacar otra unidad.
  */
 final class ConstructorSolucionInicial {
-
-    /** Peso de una hora de retraso frente a una hora de llegada (prioriza cumplir el plazo). */
-    private static final double PENALIDAD_HORA_TARDE = 1_000.0;
 
     private ConstructorSolucionInicial() {
     }
@@ -28,8 +26,11 @@ final class ConstructorSolucionInicial {
             Location deposito = new Location(v.almacenId(), v.almacenId(), v.x(), v.y(), tipo);
             Vehicle unidad = new Vehicle(v.id(), v.tipo(), deposito);
             if (!instancia.capacidades().isEmpty()) unidad.setCapacities(instancia.capacidades());
+            if (!instancia.velocidades().isEmpty()) unidad.setSpeeds(instancia.velocidades());
             Route ruta = new Route(unidad, deposito, v.disponibleDesdeHoras());
             ruta.setRoadblocks(instancia.bloqueos());
+            ruta.setLimiteHoras(v.disponibleHastaHoras());
+            ruta.setReferenciaHoras(instancia.ahoraHoras());
             rutas.add(ruta);
         }
 
@@ -64,12 +65,8 @@ final class ConstructorSolucionInicial {
         return solucion;
     }
 
+    /** Mismo objetivo que la metaheurística: atraso, km, salidas de unidad y horas ponderadas por urgencia. */
     private static double costo(Route ruta) {
-        if (ruta.getOrders().isEmpty()) return 0.0;
-        double[] llegadas = new double[ruta.getOrders().size()];
-        double horasTarde = ruta.calculateDeliveryTimesAndLateCount(llegadas);
-        double suma = 0.0;
-        for (double llegada : llegadas) suma += llegada;
-        return horasTarde * PENALIDAD_HORA_TARDE + suma;
+        return ruta.costoObjetivo();
     }
 }

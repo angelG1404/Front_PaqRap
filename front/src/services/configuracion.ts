@@ -20,6 +20,9 @@ export function validarConfiguracion(c: ConfiguracionCorrida): string | null {
   for (let i = 0; i < c.almacenes.length; i++) for (let j = i + 1; j < c.almacenes.length; j++) {
     if (c.almacenes[i].x === c.almacenes[j].x && c.almacenes[i].y === c.almacenes[j].y) return `${c.almacenes[i].nombre} y ${c.almacenes[j].nombre} no pueden estar en la misma ubicación.`
   }
-  for (const v of c.vehiculos) if (!Number.isInteger(v.capacidad) || !dentro(v.capacidad, 1, 1000)) return `Capacidad de ${v.tipo}: debe ser un entero entre 1 y 1000 paquetes.`
+  for (const v of c.vehiculos) {
+    if (!Number.isInteger(v.capacidad) || !dentro(v.capacidad, 1, 1000)) return `Capacidad de ${v.tipo}: debe ser un entero entre 1 y 1000 paquetes.`
+    if (v.velocidadKmH !== undefined && !dentro(v.velocidadKmH, 1, 120)) return `Velocidad de ${v.tipo}: debe estar entre 1 y 120 km/h.`
+  }
   return null
 }

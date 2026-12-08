@@ -166,13 +166,26 @@
 .clock-pill.real-now time { color: #007957; }
 
 /* Parada de almuerzo de la flota (14:00–15:00): banner sobre el mapa, insignia y estado de cada unidad. */
-.lunch-banner { position: absolute; top: 40px; right: 16px; z-index: 3; display: flex; align-items: center; gap: 8px; max-width: min(380px, calc(100% - 32px)); padding: 7px 12px; border-radius: 8px; background: #e0f2fe; border: 1px solid #7dd3fc; color: #0c4a6e; font-size: 12px; box-shadow: 0 4px 14px #0369a124; pointer-events: none; }
-.lunch-banner i { flex: 0 0 auto; width: 18px; height: 18px; border-radius: 50%; background: #0369a1; position: relative; }
-.lunch-banner i::before, .lunch-banner i::after { content: ''; position: absolute; top: 5px; width: 2px; height: 8px; background: white; }
-.lunch-banner i::before { left: 6px; }.lunch-banner i::after { left: 10px; }
+/* Aviso de almuerzo o cena: grande, centrado arriba del mapa, con cuenta regresiva y barra de avance; el mapa se tiñe. */
+.lunch-notice { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 12px; width: max-content; max-width: min(560px, calc(100% - 140px)); padding: 10px 16px; border-radius: 12px; font-size: 12.5px; line-height: 1.35; pointer-events: none; }
+.lunch-notice.active { background: #0369a1; color: white; box-shadow: 0 8px 24px #0369a155; animation: lunch-notice-in .35s ease-out; }
+.lunch-notice.soon { background: #f0f9ff; color: #0c4a6e; border: 1px solid #7dd3fc; box-shadow: 0 4px 14px #0369a124; }
+.lunch-notice-icon { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; gap: 5px; background: white; }
+.lunch-notice-icon i { width: 4px; height: 14px; border-radius: 1px; background: #0369a1; }
+.lunch-notice.soon .lunch-notice-icon { background: #0369a1; }.lunch-notice.soon .lunch-notice-icon i { background: white; }
+.lunch-notice.active .lunch-notice-icon { animation: lunch-pulse 1.6s ease-in-out infinite; }
+.lunch-notice-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.lunch-notice-body strong { font-size: 15px; letter-spacing: .01em; }
+.lunch-notice-bar { display: block; height: 5px; margin-top: 4px; border-radius: 3px; background: #ffffff40; overflow: hidden; }
+.lunch-notice-bar i { display: block; height: 100%; background: white; border-radius: 3px; transition: width .9s linear; }
+.map-stage.lunch-paused::after { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; background: #0369a10f; box-shadow: inset 0 0 0 3px #0369a1b3; }
+@keyframes lunch-pulse { 0%, 100% { box-shadow: 0 0 0 0 #ffffffaa; } 50% { box-shadow: 0 0 0 7px #ffffff00; } }
+@keyframes lunch-notice-in { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce) { .lunch-notice.active, .lunch-notice.active .lunch-notice-icon { animation: none; } }
+@media (max-width: 900px) { .lunch-notice { top: 46px; max-width: calc(100% - 24px); font-size: 11px; padding: 8px 12px; }.lunch-notice-body strong { font-size: 13px; } }
 .legend-symbol.lunch { background: #0369a1; gap: 3px; display: flex; justify-content: center; align-items: center; }
 .legend-symbol.lunch i { width: 2.5px; height: 9px; background: white; }
+.unit-state > span.maintenance { background: #ede9fe; color: #5b21b6; font-weight: 600; }
 .unit-state > span.lunch { background: #e0f2fe; color: #075985; font-weight: 600; }
 .unit-lunch { margin: -4px 0 10px; padding: 6px 8px; border-radius: 5px; background: #f0f9ff; border-left: 3px solid #0369a1; color: #0c4a6e; font-size: 11px; }
 .entity-row.lunch { border-color: #bae6fd; background: #f6fbff; }
-@media (max-width: 900px) { .lunch-banner { right: 8px; max-width: calc(100% - 16px); top: 34px; font-size: 10px; } }

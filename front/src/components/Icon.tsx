@@ -22,6 +22,8 @@ export function Icon({ name, className = '' }: { name: string; className?: strin
     search: 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 6 6',
     target: 'M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM12 2v5m0 10v5M2 12h5m10 0h5',
     close: 'm6 6 12 12M6 18 18 6',
+    expandir: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+    contraer: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
   }
   return <svg className={`icon ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name] || paths.box} /></svg>
 }

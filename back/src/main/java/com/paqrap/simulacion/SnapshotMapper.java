@@ -27,7 +27,8 @@ public final class SnapshotMapper {
             snap.put("simTimeIso", SimTime.iso(m.fechaBase, m.ahora));
             snap.put("inicioIso", SimTime.iso(m.fechaBase, m.inicioHoras));
             snap.put("duracionSeg", corrida.segundosReales());
-            snap.put("factorVelocidad", m.config.factorVelocidad());
+            snap.put("factorVelocidad", corrida.getReloj().getSpeedFactor());
+            if (!m.config.esDiario()) snap.put("velocidadesDisponibles", SimulationClock.VELOCIDADES_SIMULACION);
             snap.put("algoritmo", m.algoritmo.nombre());
             snap.put("umbralesSemaforo", Map.of("verdeMinPct", m.config.verdeMinPct(), "ambarMinPct", m.config.ambarMinPct()));
             snap.put("paradaComida", paradaComida(m));
@@ -35,6 +36,10 @@ public final class SnapshotMapper {
             List<Map<String, Object>> vehiculos = new ArrayList<>();
             for (VehiculoSim v : m.vehiculos) vehiculos.add(vehiculo(m, v));
             snap.put("vehiculos", vehiculos);
+
+            List<Map<String, Object>> mantenimientos = new ArrayList<>();
+            for (MantenimientoSim mt : m.mantenimientos) mantenimientos.add(mantenimiento(mt));
+            snap.put("mantenimientos", mantenimientos);
 
             List<Map<String, Object>> pedidos = new ArrayList<>();
             for (PedidoSim p : m.pedidos.values()) {
@@ -79,12 +84,36 @@ public final class SnapshotMapper {
             for (int i = m.averias.size() - 1; i >= 0; i--) averias.add(averia(m, m.averias.get(i)));
             snap.put("averias", averias);
 
+            if (!m.config.esDiario()) snap.put("proximosPedidos", proximosPedidos(m));
             snap.put("metricas", metricas(m));
             snap.put("planificacion", planificacion(m));
             if (m.causa != null) snap.put("causa", m.causa);
             if (!SimulationEngine.EN_CURSO.equals(m.estado)) snap.put("resumen", resumen(m));
             return snap;
         }
+    }
+
+    /** Máximo de pedidos "por llegar" que viajan en cada snapshot (el total está en metricas.pedidosPorIngresar). */
+    static final int MAX_PROXIMOS_EN_SNAPSHOT = 40;
+
+    /** Pedidos del archivo subido que todavía no ingresan a la simulación, del más próximo al más lejano. */
+    private static List<Map<String, Object>> proximosPedidos(SimulationEngine m) {
+        List<Map<String, Object>> lista = new ArrayList<>();
+        for (com.paqrap.model.Order o : m.proximosPedidos(MAX_PROXIMOS_EN_SNAPSHOT)) {
+            Map<String, Object> pm = new LinkedHashMap<>();
+            pm.put("id", o.getId());
+            pm.put("clienteId", o.getDestination().getId());
+            pm.put("x", (int) Math.round(o.getDestination().getX()));
+            pm.put("y", (int) Math.round(o.getDestination().getY()));
+            pm.put("cantidad", o.getQuantity());
+            pm.put("llegada", SimTime.formato(o.getPlacementTimeHours()));
+            pm.put("llegadaIso", SimTime.iso(m.fechaBase, o.getPlacementTimeHours()));
+            pm.put("faltanMin", (int) Math.max(0, Math.round((o.getPlacementTimeHours() - m.ahora) * 60)));
+            pm.put("plazoHoras", o.getMaxDeliveryWindowHours());
+            pm.put("deadline", SimTime.formato(o.getDeadlineHours()));
+            lista.add(pm);
+        }
+        return lista;
     }
 
     /** Parada de comida de la flota (almuerzo 14:00–15:00 o cena 19:00–20:00): la que está en curso o, si no hay una, la próxima. */
@@ -122,7 +151,26 @@ public final class SnapshotMapper {
         am.put("remolcada", a.remolcada);
         am.put("resueltaEn", a.resueltaHoras < 0 ? null : SimTime.formato(a.resueltaHoras));
         am.put("pedidosReasignados", a.pedidosReasignados);
+        am.put("rescates", a.rescates.stream().map(r -> rescate(m, r)).toList());
         return am;
+    }
+
+    /** Rescate de paquetes de una unidad averiada: quién va, qué pedidos lleva y en qué etapa está. */
+    static Map<String, Object> rescate(SimulationEngine m, RescateSim r) {
+        Map<String, Object> rm = new LinkedHashMap<>();
+        int[] punto = r.punto();
+        rm.put("id", r.id);
+        rm.put("estado", r.estado.name());
+        rm.put("vehiculoAveriadoId", r.averiado.id);
+        rm.put("rescatadorId", r.rescatador == null ? null : r.rescatador.id);
+        rm.put("x", punto[0]);
+        rm.put("y", punto[1]);
+        rm.put("cantidad", r.cantidad());
+        rm.put("pedidos", r.pedidos.stream().map(p -> p.id).toList());
+        rm.put("asignadoEn", r.asignadoHoras < 0 ? null : SimTime.formato(r.asignadoHoras));
+        rm.put("recogidoEn", r.recogidoHoras < 0 ? null : SimTime.formato(r.recogidoHoras));
+        rm.put("motivoCancelacion", r.motivoCancelacion);
+        return rm;
     }
 
     static Map<String, Object> pedido(SimulationEngine m, PedidoSim p) {
@@ -132,6 +180,10 @@ public final class SnapshotMapper {
         pm.put("x", p.x);
         pm.put("y", p.y);
         pm.put("cantidad", p.cantidad);
+        // Entrega fraccionada: lote k de n del pedido del cliente (1 de 1 si no se fraccionó).
+        pm.put("pedidoOrigen", p.origenId);
+        pm.put("parte", p.parte);
+        pm.put("partes", p.partes);
         pm.put("registradoEn", SimTime.formato(p.registroHoras));
         pm.put("deadline", SimTime.formato(p.deadlineHoras));
         pm.put("estado", p.estado.name());
@@ -142,6 +194,9 @@ public final class SnapshotMapper {
         pm.put("eta", p.etaHoras == null ? null : SimTime.formato(p.etaHoras));
         pm.put("entregadoEn", p.estado == PedidoSim.Estado.ENTREGADO && p.entregadoHoras >= 0 ? SimTime.formato(p.entregadoHoras) : null);
         pm.put("atrasado", p.atrasado(m.ahora));
+        // Sigue a bordo de una unidad averiada esperando que otra lo recoja.
+        pm.put("enRescate", p.rescate != null);
+        pm.put("rescateDe", p.rescate == null ? null : p.rescate.averiado.id);
         return pm;
     }
 
@@ -161,8 +216,11 @@ public final class SnapshotMapper {
         vm.put("kmRecorridos", redondear(v.kmRecorridos));
 
         List<PedidoSim> restantes = new ArrayList<>();
-        if (v.estado == VehiculoSim.Estado.EN_RUTA || v.estado == VehiculoSim.Estado.ATENDIENDO) {
+        if (v.rescate != null) {
+            restantes.addAll(m.paradasTrasRescate(v));
+        } else if (v.estado == VehiculoSim.Estado.EN_RUTA || v.estado == VehiculoSim.Estado.ATENDIENDO) {
             restantes.addAll(v.paradas.subList(Math.min(v.indiceParada, v.paradas.size()), v.paradas.size()));
+            restantes.addAll(v.planPendiente); // su próxima ruta, que sale al volver al almacén
         } else if (v.estado == VehiculoSim.Estado.REGRESANDO || v.estado == VehiculoSim.Estado.LIBRE) {
             // Libre con plan: ruta asignada durante una parada de comida, sale al terminar.
             restantes.addAll(v.planPendiente);
@@ -178,7 +236,8 @@ public final class SnapshotMapper {
             return pm;
         }).toList());
 
-        PedidoSim proxima = v.estado == VehiculoSim.Estado.EN_RUTA ? v.paradaActual()
+        PedidoSim proxima = v.rescate != null ? null
+                : v.estado == VehiculoSim.Estado.EN_RUTA ? v.paradaActual()
                 : v.estado == VehiculoSim.Estado.ATENDIENDO && v.indiceParada + 1 < v.paradas.size() ? v.paradas.get(v.indiceParada + 1)
                 : null;
         if (proxima != null) {
@@ -191,6 +250,9 @@ public final class SnapshotMapper {
         String peor = "VERDE";
         for (PedidoSim p : restantes) peor = peor(peor, m.semaforo(p));
         vm.put("semaforo", v.estado == VehiculoSim.Estado.AVERIADO ? "ROJO" : peor);
+        vm.put("rescate", v.rescate == null ? null : rescate(m, v.rescate));
+        // En la unidad averiada: rescates activos de sus paquetes (quién va por ellos).
+        vm.put("rescatadaPor", m.rescatesActivosDe(v).stream().map(r -> rescate(m, r)).toList());
 
         if (v.estado == VehiculoSim.Estado.AVERIADO) {
             Map<String, Object> am = new LinkedHashMap<>();
@@ -203,7 +265,23 @@ public final class SnapshotMapper {
         } else {
             vm.put("averia", null);
         }
+        vm.put("mantenimiento", v.mantenimiento == null ? null : mantenimiento(v.mantenimiento));
+        double proximo = m.proximoMantenimiento(v.id);
+        vm.put("proximoMantenimiento", Double.isFinite(proximo) ? SimTime.formato(proximo) : null);
         return vm;
+    }
+
+    static Map<String, Object> mantenimiento(MantenimientoSim mt) {
+        Map<String, Object> mm = new LinkedHashMap<>();
+        mm.put("id", mt.id);
+        mm.put("vehiculoId", mt.vehiculoId);
+        mm.put("fecha", mt.fecha.toString());
+        mm.put("desde", SimTime.formato(mt.inicioHoras));
+        mm.put("hasta", SimTime.formato(mt.finHoras));
+        mm.put("estado", mt.estado.name());
+        mm.put("retornoForzado", mt.retornoForzado);
+        mm.put("pedidosDevueltos", mt.pedidosDevueltos);
+        return mm;
     }
 
     /** Polilínea desde la posición actual por el tramo vigente y las paradas siguientes. */
@@ -214,7 +292,11 @@ public final class SnapshotMapper {
 
         int[] previo = null;
         List<PedidoSim> siguientes = List.of();
-        if (v.estado == VehiculoSim.Estado.EN_RUTA || v.estado == VehiculoSim.Estado.ATENDIENDO) {
+        if (v.rescate != null) {
+            // Tramo vigente hasta la averiada y, desde ahí, las paradas que seguirán tras el transbordo.
+            previo = v.rescate.punto();
+            siguientes = m.paradasTrasRescate(v);
+        } else if (v.estado == VehiculoSim.Estado.EN_RUTA || v.estado == VehiculoSim.Estado.ATENDIENDO) {
             PedidoSim actual = v.paradaActual();
             if (actual != null) {
                 previo = new int[]{actual.x, actual.y};
@@ -263,26 +345,33 @@ public final class SnapshotMapper {
         flota.put("auto", 0);
         flota.put("moto", 0);
         flota.put("bicicleta", 0);
-        int averiados = 0, enMovimiento = 0, enParada = 0;
+        int averiados = 0, enMovimiento = 0, enParada = 0, enMantenimiento = 0;
         for (VehiculoSim v : m.vehiculos) {
             String clave = v.tipo == VehicleType.AUTO ? "auto" : v.tipo == VehicleType.MOTO ? "moto" : "bicicleta";
             flota.merge(clave, 1, Integer::sum);
             if (v.estado == VehiculoSim.Estado.AVERIADO) averiados++;
             if (m.enParada(v)) enParada++;
-            if (v.estado != VehiculoSim.Estado.LIBRE && v.estado != VehiculoSim.Estado.AVERIADO) enMovimiento++;
+            if (v.estado == VehiculoSim.Estado.MANTENIMIENTO) enMantenimiento++;
+            if (v.estado != VehiculoSim.Estado.LIBRE && v.estado != VehiculoSim.Estado.AVERIADO && v.estado != VehiculoSim.Estado.MANTENIMIENTO) enMovimiento++;
         }
         Map<String, Object> mm = new LinkedHashMap<>();
-        mm.put("pedidosTotal", m.pedidos.size());
-        mm.put("entregados", m.entregados);
-        mm.put("enRuta", enRuta);
-        mm.put("pendientes", pendientes);
-        mm.put("atrasados", m.atrasados());
+        // Por pedido del cliente (los lotes de un pedido fraccionado cuentan como uno); lotesTotal cuenta cada lote.
+        SimulationEngine.ConteoPedidos conteo = m.conteoPedidos();
+        mm.put("pedidosTotal", conteo.total());
+        mm.put("entregados", conteo.entregados());
+        mm.put("enRuta", conteo.enRuta());
+        mm.put("pendientes", conteo.pendientes());
+        mm.put("atrasados", conteo.atrasados());
+        mm.put("lotesTotal", m.pedidos.size());
+        mm.put("lotesEnRuta", enRuta);
+        mm.put("lotesPendientes", pendientes);
         mm.put("costoTotal", Math.round(m.costoTotal * 100) / 100.0);
         mm.put("distanciaKm", Math.round(m.distanciaTotal * 10) / 10.0);
         mm.put("flota", flota);
         mm.put("vehiculosOperando", enMovimiento);
         mm.put("vehiculosAveriados", averiados);
         mm.put("vehiculosEnParada", enParada);
+        mm.put("vehiculosEnMantenimiento", enMantenimiento);
         mm.put("pedidosPorIngresar", m.pedidosPorIngresar());
         return mm;
     }
@@ -306,16 +395,15 @@ public final class SnapshotMapper {
     private static Map<String, Object> resumen(SimulationEngine m) {
         int noAsignados = 0;
         for (PedidoSim p : m.pedidos.values()) if (p.estado == PedidoSim.Estado.PENDIENTE) noAsignados++;
-        int atrasados = m.atrasados();
+        SimulationEngine.ConteoPedidos conteo = m.conteoPedidos();
         Map<String, Object> r = new LinkedHashMap<>();
-        r.put("pedidosTotal", m.pedidos.size());
-        r.put("entregados", m.entregados);
-        r.put("atrasados", atrasados);
+        r.put("pedidosTotal", conteo.total());
+        r.put("entregados", conteo.entregados());
+        r.put("atrasados", conteo.atrasados());
         r.put("noAsignados", noAsignados);
         r.put("costoTotal", Math.round(m.costoTotal * 100) / 100.0);
         r.put("distanciaKm", Math.round(m.distanciaTotal * 10) / 10.0);
-        r.put("cumplimientoPct", m.pedidos.isEmpty() ? 100.0
-                : Math.round((m.pedidos.size() - atrasados) * 1000.0 / m.pedidos.size()) / 10.0);
+        r.put("cumplimientoPct", conteo.cumplimientoPct());
         r.put("simTimeFinal", SimTime.formato(m.ahora));
         return r;
     }

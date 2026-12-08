@@ -26,6 +26,8 @@ final class AveriaSim {
     int y;
     boolean remolcada;
     double resueltaHoras = -1;
+    /** Rescates de los paquetes que la unidad llevaba a bordo (uno por unidad rescatadora). */
+    final java.util.List<RescateSim> rescates = new java.util.ArrayList<>();
 
     AveriaSim(String id, String vehiculoId, int tipo, double ocurrenciaHoras, double finHoras, double remolqueHoras,
               int x, int y, int pedidosReasignados) {

@@ -9,7 +9,9 @@ import java.util.*;
  *
  * Implements the framework proposed by Ropke and Pisinger (2006):
  * - Destroy Operators: Random, Worst-Cost, Shaw (Relatedness), Route-Removal, Late-Order Removal.
- * - Repair Operators: Greedy Insertion, Regret-2 Insertion, Urgency (EDF) Insertion, Vehicle-Cost Aware Insertion.
+ * - Repair Operators: Greedy Insertion, Regret-2 and Regret-3 Insertion, Urgency (EDF) Insertion, Vehicle-Speed Aware Insertion,
+ *   all with incremental (per-route) evaluation.
+ * - Final local search (relocate + swap) on the best solution found.
  * - Adaptive Weight Mechanism: Roulette-wheel operator selection with segment-based score updating.
  * - Acceptance Criterion: Simulated Annealing (SA) with geometric temperature cooling.
  */
@@ -54,6 +56,11 @@ public class ALNSOptimizer implements RouteOptimizer {
         }
     }
 
+    /** Fracción del tiempo para destruir y reparar; el resto queda para la búsqueda local final. */
+    private static final double FRACCION_TIEMPO_ALNS = 0.8;
+    /** Tope de la búsqueda local final cuando la ejecución no tiene límite de tiempo. */
+    private static final long TIEMPO_BUSQUEDA_LOCAL_SIN_LIMITE_MS = 500;
+
     private final ALNSConfig config;
     private final SolutionEvaluator evaluator;
     private final Random rand;
@@ -83,7 +90,8 @@ public class ALNSOptimizer implements RouteOptimizer {
         this.repairStats.add(new OperatorStats("Greedy-Repair", 1.0));
         this.repairStats.add(new OperatorStats("Regret2-Repair", 1.0));
         this.repairStats.add(new OperatorStats("UrgencyEDF-Repair", 1.0));
-        this.repairStats.add(new OperatorStats("VehicleCostAware-Repair", 1.0));
+        this.repairStats.add(new OperatorStats("VehicleSpeedAware-Repair", 1.0));
+        this.repairStats.add(new OperatorStats("Regret3-Repair", 1.0));
     }
 
     @Override
@@ -146,7 +154,7 @@ public class ALNSOptimizer implements RouteOptimizer {
 
         long startMs = System.currentTimeMillis();
         for (int iter = 1; iter <= config.maxIterations; iter++) {
-            if (config.maxTimeMs > 0 && System.currentTimeMillis() - startMs > config.maxTimeMs) {
+            if (config.maxTimeMs > 0 && System.currentTimeMillis() - startMs > config.maxTimeMs * FRACCION_TIEMPO_ALNS) {
                 log(String.format("ALNS: límite de tiempo alcanzado en la iteración %d.", iter));
                 break;
             }
@@ -243,6 +251,9 @@ public class ALNSOptimizer implements RouteOptimizer {
             }
         }
 
+        // Intensificación: lo que queda del tiempo (al menos una fracción reservada) pule la mejor solución.
+        long hastaMs = config.maxTimeMs > 0 ? startMs + config.maxTimeMs : System.currentTimeMillis() + TIEMPO_BUSQUEDA_LOCAL_SIN_LIMITE_MS;
+        busquedaLocal(bestSolution, hastaMs);
         evaluator.evaluate(bestSolution);
 
         double initialFitness = initialSolution.getFitness();
@@ -478,271 +489,268 @@ public class ALNSOptimizer implements RouteOptimizer {
     // =========================================================================
     // REPAIR OPERATORS
     // =========================================================================
+    //
+    // Evaluación incremental: el fitness es la suma del costo de cada ruta más la penalidad de los pedidos sin asignar,
+    // así que insertar un pedido solo cambia el costo de la ruta que lo recibe. Antes cada posición candidata
+    // re-evaluaba la solución completa (todas las rutas); ahora se compara contra el costo guardado de esa ruta y,
+    // tras cada inserción, solo se recalculan las inserciones en la ruta modificada ({@link TablaInsercion}).
+    // Con el mismo tiempo, la búsqueda recorre muchas más soluciones.
 
     private void applyRepairOperator(int operatorIndex, Solution solution, List<Order> unassignedPool) {
         // Also combine with any previously unassigned orders in solution
-        List<Order> allOrdersToInsert = new ArrayList<>(unassignedPool);
-        allOrdersToInsert.addAll(solution.getUnassignedOrders());
+        List<Order> pool = new ArrayList<>(unassignedPool);
+        pool.addAll(solution.getUnassignedOrders());
         solution.getUnassignedOrders().clear();
+        if (pool.isEmpty()) return;
 
+        TablaInsercion tabla = new TablaInsercion(solution.getRoutes(), pool, operatorIndex == 3);
         switch (operatorIndex) {
-            case 0:
-                repairGreedy(solution, allOrdersToInsert);
-                break;
-            case 1:
-                repairRegret2(solution, allOrdersToInsert);
-                break;
-            case 2:
-                repairUrgencyEDF(solution, allOrdersToInsert);
-                break;
-            case 3:
-                repairVehicleCostAware(solution, allOrdersToInsert);
-                break;
-            default:
-                repairGreedy(solution, allOrdersToInsert);
-                break;
+            case 1 -> insertarPorArrepentimiento(tabla, 2);
+            case 2 -> repairUrgencyEDF(tabla);
+            case 4 -> insertarPorArrepentimiento(tabla, 3);
+            default -> insertarPorArrepentimiento(tabla, 1); // 0: greedy; 3: greedy con preferencia por unidades rápidas
+        }
+        for (int p = 0; p < pool.size(); p++) {
+            if (!tabla.insertado[p]) solution.getUnassignedOrders().add(pool.get(p));
         }
     }
 
     /**
-     * Operator 1: Greedy Insertion.
-     * Iteratively inserts the order and position that yields the minimal increase in fitness.
+     * Operadores 1, 2, 4 y 5: inserción por arrepentimiento (regret-k). Con k = 1 es la inserción voraz (Greedy y
+     * VehicleSpeedAware): en cada paso entra el pedido cuya mejor inserción sube menos el costo. Con k ≥ 2 entra primero
+     * el pedido que más se perdería si no toma ya su mejor ruta (suma de las diferencias con sus k-1 siguientes
+     * alternativas): los pedidos con plazo corto o con pocas unidades que lleguen a tiempo se ubican antes de que otros
+     * les quiten el lugar. Si un pedido tiene menos de k alternativas, cada alternativa faltante cuenta como una pérdida
+     * grande, así se prioriza.
      */
-    private void repairGreedy(Solution solution, List<Order> ordersToInsert) {
-        List<Order> pool = new ArrayList<>(ordersToInsert);
-
-        while (!pool.isEmpty()) {
-            double bestDeltaFitness = Double.MAX_VALUE;
-            Order bestOrder = null;
-            Route bestRoute = null;
-            int bestPos = -1;
-            int bestPoolIdx = -1;
-
-            double baseFitness = evaluator.evaluate(solution);
-
-            for (int i = 0; i < pool.size(); i++) {
-                Order order = pool.get(i);
-
-                for (Route r : solution.getRoutes()) {
-                    if (!r.getVehicle().isAvailable() || r.getVehicle().getActiveBreakdown() != null) {
-                        continue;
-                    }
-                    // Check capacity
-                    if (r.getTotalDemand() + order.getQuantity() > r.getVehicle().getCapacity()) {
-                        continue;
-                    }
-
-                    int orderCount = r.getOrders().size();
-                    for (int pos = 0; pos <= orderCount; pos++) {
-                        r.addOrderAt(pos, order);
-                        double candFitness = evaluator.evaluate(solution);
-                        double delta = candFitness - baseFitness;
-                        r.removeOrderAt(pos);
-
-                        if (delta < bestDeltaFitness) {
-                            bestDeltaFitness = delta;
-                            bestOrder = order;
-                            bestRoute = r;
-                            bestPos = pos;
-                            bestPoolIdx = i;
+    private void insertarPorArrepentimiento(TablaInsercion tabla, int k) {
+        int n = tabla.pedidos.size();
+        int rutas = tabla.rutas.size();
+        double[] mejores = new double[k];
+        int[] rutaMejor = new int[1];
+        while (true) {
+            int elegido = -1, rutaElegida = -1;
+            double mejorRegret = -Double.MAX_VALUE, mejorDelta = Double.MAX_VALUE;
+            for (int p = 0; p < n; p++) {
+                if (tabla.insertado[p]) continue;
+                Arrays.fill(mejores, Double.MAX_VALUE);
+                rutaMejor[0] = -1;
+                for (int r = 0; r < rutas; r++) {
+                    double d = tabla.delta[p][r];
+                    if (d == Double.MAX_VALUE) continue;
+                    for (int j = 0; j < k; j++) {
+                        if (d < mejores[j]) {
+                            System.arraycopy(mejores, j, mejores, j + 1, k - j - 1);
+                            mejores[j] = d;
+                            if (j == 0) rutaMejor[0] = r;
+                            break;
                         }
                     }
                 }
+                if (rutaMejor[0] < 0) continue; // no cabe en ninguna unidad: queda sin asignar
+                double regret = 0.0;
+                for (int j = 1; j < k; j++) {
+                    regret += mejores[j] == Double.MAX_VALUE ? SIN_ALTERNATIVA : mejores[j] - mejores[0];
+                }
+                boolean mejor = k == 1 ? mejores[0] < mejorDelta
+                        : regret > mejorRegret + 1e-9 || (Math.abs(regret - mejorRegret) <= 1e-9 && mejores[0] < mejorDelta);
+                if (mejor) {
+                    elegido = p;
+                    rutaElegida = rutaMejor[0];
+                    mejorRegret = regret;
+                    mejorDelta = mejores[0];
+                }
             }
-
-            if (bestOrder != null && bestRoute != null && bestPos >= 0) {
-                bestRoute.addOrderAt(bestPos, bestOrder);
-                pool.remove(bestPoolIdx);
-            } else {
-                // No capacity found without overflow: insert remaining into unassigned
-                solution.getUnassignedOrders().addAll(pool);
-                break;
-            }
+            if (elegido < 0) return;
+            tabla.insertar(elegido, rutaElegida);
         }
     }
 
-    /**
-     * Operator 2: Regret-2 Insertion.
-     * Calculates the regret (deltaCost(second best route) - deltaCost(best route)).
-     * Inserts the order with the largest regret first.
-     */
-    private void repairRegret2(Solution solution, List<Order> ordersToInsert) {
-        List<Order> pool = new ArrayList<>(ordersToInsert);
-
-        while (!pool.isEmpty()) {
-            double maxRegret = -Double.MAX_VALUE;
-            Order bestRegretOrder = null;
-            Route bestRegretRoute = null;
-            int bestRegretPos = -1;
-            int bestRegretPoolIdx = -1;
-
-            double baseFitness = evaluator.evaluate(solution);
-
-            for (int i = 0; i < pool.size(); i++) {
-                Order order = pool.get(i);
-
-                double bestDelta = Double.MAX_VALUE;
-                Route bestRoute = null;
-                int bestPos = -1;
-
-                double secondBestDelta = Double.MAX_VALUE;
-
-                for (Route r : solution.getRoutes()) {
-                    if (!r.getVehicle().isAvailable() || r.getVehicle().getActiveBreakdown() != null) {
-                        continue;
-                    }
-
-                    if (r.getTotalDemand() + order.getQuantity() > r.getVehicle().getCapacity()) {
-                        continue;
-                    }
-
-                    double routeBestDelta = Double.MAX_VALUE;
-                    int routeBestPos = -1;
-
-                    for (int pos = 0; pos <= r.getOrders().size(); pos++) {
-                        r.addOrderAt(pos, order);
-                        double delta = evaluator.evaluate(solution) - baseFitness;
-                        r.removeOrderAt(pos);
-
-                        if (delta < routeBestDelta) {
-                            routeBestDelta = delta;
-                            routeBestPos = pos;
-                        }
-                    }
-
-                    if (routeBestDelta < bestDelta) {
-                        secondBestDelta = bestDelta;
-                        bestDelta = routeBestDelta;
-                        bestRoute = r;
-                        bestPos = routeBestPos;
-                    } else if (routeBestDelta < secondBestDelta) {
-                        secondBestDelta = routeBestDelta;
-                    }
-                }
-
-                if (bestRoute != null) {
-                    double regret = (secondBestDelta < Double.MAX_VALUE) ? (secondBestDelta - bestDelta) : bestDelta;
-                    if (regret > maxRegret) {
-                        maxRegret = regret;
-                        bestRegretOrder = order;
-                        bestRegretRoute = bestRoute;
-                        bestRegretPos = bestPos;
-                        bestRegretPoolIdx = i;
-                    }
-                }
-            }
-
-            if (bestRegretOrder != null && bestRegretRoute != null && bestRegretPos >= 0) {
-                bestRegretRoute.addOrderAt(bestRegretPos, bestRegretOrder);
-                pool.remove(bestRegretPoolIdx);
-            } else {
-                solution.getUnassignedOrders().addAll(pool);
-                break;
-            }
-        }
-    }
+    /** Pérdida que cuenta cada alternativa faltante en el regret: equivale a varias horas de atraso. */
+    private static final double SIN_ALTERNATIVA = 10.0 * Route.PESO_HORA_TARDE;
 
     /**
      * Operator 3: Urgency (Earliest Deadline First) Insertion.
      * Sorts unassigned orders by their deadline, then inserts each urgent order into its best position.
      */
-    private void repairUrgencyEDF(Solution solution, List<Order> ordersToInsert) {
-        List<Order> sorted = new ArrayList<>(ordersToInsert);
-        sorted.sort(Comparator.comparingDouble(Order::getDeadlineHours));
-
-        for (Order order : sorted) {
-            double bestDelta = Double.MAX_VALUE;
-            Route bestRoute = null;
-            int bestPos = -1;
-            double baseFitness = evaluator.evaluate(solution);
-
-            for (Route r : solution.getRoutes()) {
-                if (!r.getVehicle().isAvailable() || r.getVehicle().getActiveBreakdown() != null) {
-                    continue;
-                }
-                
-                if (r.getTotalDemand() + order.getQuantity() > r.getVehicle().getCapacity()) {
-                    continue;
-                }
-
-                for (int pos = 0; pos <= r.getOrders().size(); pos++) {
-                    r.addOrderAt(pos, order);
-                    double delta = evaluator.evaluate(solution) - baseFitness;
-                    r.removeOrderAt(pos);
-
-                    if (delta < bestDelta) {
-                        bestDelta = delta;
-                        bestRoute = r;
-                        bestPos = pos;
-                    }
+    private void repairUrgencyEDF(TablaInsercion tabla) {
+        Integer[] orden = new Integer[tabla.pedidos.size()];
+        for (int i = 0; i < orden.length; i++) orden[i] = i;
+        Arrays.sort(orden, Comparator.comparingDouble(i -> tabla.pedidos.get(i).getDeadlineHours()));
+        for (int p : orden) {
+            int mejorRuta = -1;
+            double mejor = Double.MAX_VALUE;
+            for (int r = 0; r < tabla.rutas.size(); r++) {
+                if (tabla.delta[p][r] < mejor) {
+                    mejor = tabla.delta[p][r];
+                    mejorRuta = r;
                 }
             }
+            if (mejorRuta >= 0) tabla.insertar(p, mejorRuta);
+        }
+    }
 
-            if (bestRoute != null && bestPos >= 0) {
-                bestRoute.addOrderAt(bestPos, order);
-            } else {
-                solution.getUnassignedOrders().add(order);
+    /** La unidad puede recibir el pedido: disponible, sin avería y con espacio. */
+    private static boolean admite(Route r, Order order) {
+        Vehicle v = r.getVehicle();
+        return v.isAvailable() && v.getActiveBreakdown() == null
+                && r.getTotalDemand() + order.getQuantity() <= v.getCapacity();
+    }
+
+    /**
+     * Mejor inserción de cada pedido pendiente en cada ruta (aumento del costo de esa ruta y posición). Al insertar un
+     * pedido solo cambia su ruta, así que solo esa columna se recalcula.
+     */
+    private static final class TablaInsercion {
+        final List<Route> rutas;
+        final List<Order> pedidos;
+        final double[] costoRuta;
+        /** Operator 4 (VehicleSpeedAware): favorece unidades rápidas (Auto 40 km/h > Moto 25 > Bici 12). */
+        final double[] factor;
+        final double[][] delta;
+        final int[][] posicion;
+        final boolean[] insertado;
+
+        TablaInsercion(List<Route> rutas, List<Order> pedidos, boolean favorecerRapidas) {
+            this.rutas = rutas;
+            this.pedidos = pedidos;
+            costoRuta = new double[rutas.size()];
+            factor = new double[rutas.size()];
+            for (int r = 0; r < rutas.size(); r++) {
+                costoRuta[r] = rutas.get(r).costoObjetivo();
+                double lentitud = Math.max(0.0, 1.0 - rutas.get(r).getVehicle().getSpeedKmH() / 40.0);
+                factor[r] = favorecerRapidas ? 0.70 + 0.30 * lentitud : 1.0;
+            }
+            delta = new double[pedidos.size()][rutas.size()];
+            posicion = new int[pedidos.size()][rutas.size()];
+            insertado = new boolean[pedidos.size()];
+            for (int p = 0; p < pedidos.size(); p++) {
+                for (int r = 0; r < rutas.size(); r++) evaluar(p, r);
+            }
+        }
+
+        void evaluar(int p, int r) {
+            Route ruta = rutas.get(r);
+            Order pedido = pedidos.get(p);
+            delta[p][r] = Double.MAX_VALUE;
+            posicion[p][r] = -1;
+            if (!admite(ruta, pedido)) return;
+            for (int pos = 0; pos <= ruta.getOrders().size(); pos++) {
+                ruta.addOrderAt(pos, pedido);
+                double d = (ruta.costoObjetivo() - costoRuta[r]) * factor[r];
+                ruta.removeOrderAt(pos);
+                if (d < delta[p][r]) {
+                    delta[p][r] = d;
+                    posicion[p][r] = pos;
+                }
+            }
+        }
+
+        void insertar(int p, int r) {
+            Route ruta = rutas.get(r);
+            ruta.addOrderAt(posicion[p][r], pedidos.get(p));
+            insertado[p] = true;
+            costoRuta[r] = ruta.costoObjetivo();
+            for (int q = 0; q < pedidos.size(); q++) {
+                if (!insertado[q]) evaluar(q, r);
             }
         }
     }
 
+    // =========================================================================
+    // BÚSQUEDA LOCAL FINAL (intensificación sobre la mejor solución)
+    // =========================================================================
+
     /**
-     * Operator 4: Vehicle Cost-Aware Insertion.
-     * Evaluates insertion prioritizing economic vehicles (Bici S/3, Moto S/6) if capacity and deadlines permit.
+     * Pulido de la mejor solución con movimientos simples y evaluación incremental, hasta que ninguno mejore o se acabe
+     * el tiempo: <b>relocate</b> (mover un pedido a su mejor posición, en su ruta o en otra) y <b>swap</b>
+     * (intercambiar dos pedidos de rutas distintas). Corrige lo que la destrucción aleatoria deja a medio camino, por
+     * ejemplo dos entregas cercanas en unidades distintas que caben en un solo viaje, o un pedido urgente al final de
+     * una secuencia.
      */
-    private void repairVehicleCostAware(Solution solution, List<Order> ordersToInsert) {
-        List<Order> pool = new ArrayList<>(ordersToInsert);
+    private void busquedaLocal(Solution solution, long hastaMs) {
+        List<Route> rutas = solution.getRoutes();
+        double[] costo = new double[rutas.size()];
+        for (int r = 0; r < rutas.size(); r++) costo[r] = rutas.get(r).costoObjetivo();
+        boolean mejoro = true;
+        int pasadas = 0;
+        while (mejoro && System.currentTimeMillis() < hastaMs && pasadas++ < 50) {
+            mejoro = relocate(rutas, costo, hastaMs) | swap(rutas, costo, hastaMs);
+        }
+        evaluator.evaluate(solution);
+    }
 
-        while (!pool.isEmpty()) {
-            double bestScore = Double.MAX_VALUE;
-            Order bestOrder = null;
-            Route bestRoute = null;
-            int bestPos = -1;
-            int bestPoolIdx = -1;
-
-            double baseFitness = evaluator.evaluate(solution);
-
-            for (int i = 0; i < pool.size(); i++) {
-                Order order = pool.get(i);
-
-                for (Route r : solution.getRoutes()) {
-                    if (!r.getVehicle().isAvailable() || r.getVehicle().getActiveBreakdown() != null) {
-                        continue;
+    private boolean relocate(List<Route> rutas, double[] costo, long hastaMs) {
+        boolean mejoro = false;
+        for (int a = 0; a < rutas.size(); a++) {
+            Route origen = rutas.get(a);
+            for (int i = 0; i < origen.getOrders().size(); i++) {
+                if (System.currentTimeMillis() >= hastaMs) return mejoro;
+                Order pedido = origen.removeOrderAt(i);
+                double costoSinPedido = origen.costoObjetivo();
+                double ahorro = costo[a] - costoSinPedido;
+                int mejorRuta = -1, mejorPos = -1;
+                double mejorGanancia = 1e-6;
+                for (int b = 0; b < rutas.size(); b++) {
+                    Route destino = rutas.get(b);
+                    if (!admite(destino, pedido)) continue;
+                    double base = b == a ? costoSinPedido : costo[b];
+                    for (int pos = 0; pos <= destino.getOrders().size(); pos++) {
+                        if (b == a && pos == i) continue; // volver a su lugar
+                        destino.addOrderAt(pos, pedido);
+                        double ganancia = ahorro - (destino.costoObjetivo() - base);
+                        destino.removeOrderAt(pos);
+                        if (ganancia > mejorGanancia) {
+                            mejorGanancia = ganancia;
+                            mejorRuta = b;
+                            mejorPos = pos;
+                        }
                     }
+                }
+                if (mejorRuta < 0) {
+                    origen.addOrderAt(i, pedido);
+                    continue;
+                }
+                rutas.get(mejorRuta).addOrderAt(mejorPos, pedido);
+                costo[a] = origen.costoObjetivo();
+                if (mejorRuta != a) costo[mejorRuta] = rutas.get(mejorRuta).costoObjetivo();
+                mejoro = true;
+                i = -1; // la ruta de origen cambió: se revisa de nuevo desde el principio
+            }
+        }
+        return mejoro;
+    }
 
-                    if (r.getTotalDemand() + order.getQuantity() > r.getVehicle().getCapacity()) {
-                        continue;
-                    }
-
-                    // Weight lower cost per km
-                    double vehicleCostFactor = r.getVehicle().getCostPerKm() / 8.00;
-
-                    for (int pos = 0; pos <= r.getOrders().size(); pos++) {
-                        r.addOrderAt(pos, order);
-                        double delta = evaluator.evaluate(solution) - baseFitness;
-                        r.removeOrderAt(pos);
-
-                        double weightedDelta = delta * (0.70 + 0.30 * vehicleCostFactor);
-
-                        if (weightedDelta < bestScore) {
-                            bestScore = weightedDelta;
-                            bestOrder = order;
-                            bestRoute = r;
-                            bestPos = pos;
-                            bestPoolIdx = i;
+    private boolean swap(List<Route> rutas, double[] costo, long hastaMs) {
+        boolean mejoro = false;
+        for (int a = 0; a < rutas.size(); a++) {
+            Route ra = rutas.get(a);
+            for (int b = a + 1; b < rutas.size(); b++) {
+                Route rb = rutas.get(b);
+                if (rb.getOrders().isEmpty() && ra.getOrders().isEmpty()) continue;
+                for (int i = 0; i < ra.getOrders().size(); i++) {
+                    for (int j = 0; j < rb.getOrders().size(); j++) {
+                        if (System.currentTimeMillis() >= hastaMs) return mejoro;
+                        Order oa = ra.getOrders().get(i), ob = rb.getOrders().get(j);
+                        int cargaA = ra.getTotalDemand() - oa.getQuantity() + ob.getQuantity();
+                        int cargaB = rb.getTotalDemand() - ob.getQuantity() + oa.getQuantity();
+                        if (cargaA > ra.getVehicle().getCapacity() || cargaB > rb.getVehicle().getCapacity()) continue;
+                        ra.getOrders().set(i, ob);
+                        rb.getOrders().set(j, oa);
+                        double nuevoA = ra.costoObjetivo(), nuevoB = rb.costoObjetivo();
+                        if (nuevoA + nuevoB < costo[a] + costo[b] - 1e-6) {
+                            costo[a] = nuevoA;
+                            costo[b] = nuevoB;
+                            mejoro = true;
+                        } else {
+                            ra.getOrders().set(i, oa);
+                            rb.getOrders().set(j, ob);
                         }
                     }
                 }
             }
-
-            if (bestOrder != null && bestRoute != null && bestPos >= 0) {
-                bestRoute.addOrderAt(bestPos, bestOrder);
-                pool.remove(bestPoolIdx);
-            } else {
-                solution.getUnassignedOrders().addAll(pool);
-                break;
-            }
         }
+        return mejoro;
     }
 
     // =========================================================================

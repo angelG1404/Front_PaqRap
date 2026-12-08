@@ -75,6 +75,12 @@ export async function subirArchivoBloqueos(file: File): Promise<ArchivoSubido> {
   return solicitar('/api/archivos/bloqueos', archivo(file), 'No se pudo conectar con el servidor al subir bloqueos.', 'Error al subir archivo de bloqueos')
 }
 
+/** Archivo opcional de mantenimiento preventivo ("mant preventivo.m1.m2", registros aaaammdd:TTNN). */
+export async function subirArchivoMantenimiento(file: File): Promise<ArchivoSubido> {
+  if (USE_MOCK) return { archivoId: `mock-mnt-${Date.now()}`, totalPedidos: 0, errores: [] }
+  return solicitar('/api/archivos/mantenimientos', archivo(file), 'No se pudo conectar con el servidor al subir el mantenimiento.', 'Error al subir archivo de mantenimiento')
+}
+
 /** Agrega bloqueos a una corrida en curso (tiempos relativos al día 01 de la corrida). */
 export async function cargarBloqueosEnCorrida(runId: string, file: File): Promise<ArchivoSubido> {
   if (USE_MOCK) throw new Error('Los bloqueos requieren el backend real (VITE_USE_MOCK=false).')
@@ -110,7 +116,7 @@ export async function detenerCorrida(runId: string): Promise<EscenarioActivoInfo
   return solicitar(`/api/escenarios/${runId}/detener`, { method: 'POST' }, 'No se pudo conectar con el servidor.', 'No se pudo detener la corrida')
 }
 
-export async function iniciarEscenario(tipo: ParametrosCorrida['escenario'], params: ParametrosCorrida & { archivoPedidosId?: string; archivoBloqueosId?: string }): Promise<EscenarioActivoInfo> {
+export async function iniciarEscenario(tipo: ParametrosCorrida['escenario'], params: ParametrosCorrida & { archivoPedidosId?: string; archivoBloqueosId?: string; archivoMantenimientoId?: string }): Promise<EscenarioActivoInfo> {
   if (USE_MOCK) {
     if (mockActiveRuns.has(tipo) && mockActiveRuns.get(tipo)?.estado === 'EN_CURSO') {
       throw new ApiError(409, 'CONFLICT', `Ya hay una corrida activa para el escenario ${tipo}`)
@@ -133,4 +139,10 @@ export async function getEscenariosActivos(): Promise<EscenarioActivoInfo[]> {
 export async function getEstado(runId: string): Promise<Snapshot> {
   if (USE_MOCK) throw new Error('getEstado no requerido en modo mock directo')
   return solicitar(`/api/escenarios/${runId}/estado`, undefined, 'No se pudo obtener el estado del escenario.', 'Error al obtener estado')
+}
+
+/** Cambia la velocidad de una simulación en curso (x160, x245, x330, x415 o x500); devuelve el snapshot actualizado. */
+export async function cambiarVelocidad(runId: string, factor: number): Promise<Snapshot> {
+  if (USE_MOCK) throw new Error('Cambiar la velocidad requiere el backend real (VITE_USE_MOCK=false).')
+  return solicitar(`/api/escenarios/${runId}/velocidad`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ factor }) }, 'No se pudo conectar con el servidor.', 'No se pudo cambiar la velocidad')
 }

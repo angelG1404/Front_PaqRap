@@ -6,7 +6,7 @@ está en **[GUIA_DE_PRUEBA.md](GUIA_DE_PRUEBA.md)**. Resumen: abre **dos termina
 #### 1. Terminal 1 (Backend · http://localhost:8081)
 ```bash
 cd back
-mvn spring-boot:run
+.\mvnw spring-boot:run
 ```
 
 #### 2. Terminal 2 (Frontend · http://localhost:5173)

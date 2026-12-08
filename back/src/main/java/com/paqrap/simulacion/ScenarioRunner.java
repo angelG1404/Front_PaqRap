@@ -37,7 +37,7 @@ public class ScenarioRunner {
     private double factorDiario;
     @Value("${paqrap.sim.factor.5d:160}")
     private double factor5d;
-    @Value("${paqrap.sim.factor.colapso:480}")
+    @Value("${paqrap.sim.factor.colapso:500}")
     private double factorColapso;
     @Value("${paqrap.plan.intervalo-min.diario:1}")
     private double intervaloDiario;
@@ -73,6 +73,21 @@ public class ScenarioRunner {
     }
 
     public synchronized Corrida iniciarCorrida(String tipo, ParametrosCorridaDto params, List<Order> pedidos, List<String> lineasBloqueos) {
+        return iniciarCorrida(tipo, params, pedidos, lineasBloqueos, List.of());
+    }
+
+    public synchronized Corrida iniciarCorrida(String tipo, ParametrosCorridaDto params, List<Order> pedidos, List<String> lineasBloqueos,
+                                               List<String> lineasMantenimiento) {
+        return iniciarCorrida(tipo, params, pedidos, null, lineasBloqueos, lineasMantenimiento);
+    }
+
+    /**
+     * @param mesPedidos mes del archivo ventasAAAAMM: los pedidos aparecen en su fecha real (día del registro en ese
+     *                   mes) y se toman desde la fecha y hora de inicio. Si es null, el día 01 del archivo es la fecha
+     *                   de inicio (formato anterior).
+     */
+    public synchronized Corrida iniciarCorrida(String tipo, ParametrosCorridaDto params, List<Order> pedidos, java.time.YearMonth mesPedidos,
+                                               List<String> lineasBloqueos, List<String> lineasMantenimiento) {
         String clave = tipo == null ? "" : tipo.trim().toUpperCase();
         if (!TIPOS.contains(clave)) throw new IllegalArgumentException("Escenario desconocido: " + tipo + ". Usa DIARIO, 5D o COLAPSO.");
         Corrida existente = activasPorTipo.get(clave);
@@ -100,20 +115,33 @@ public class ScenarioRunner {
         LocalDateTime inicio = diario ? ahora : fechaInicio(params.getFechaInicio());
         LocalDateTime base = inicio.toLocalDate().atStartOfDay();
         double inicioHoras = ChronoUnit.MILLIS.between(base, inicio) / 3_600_000.0;
+        if (!diario && mesPedidos != null) {
+            int total = pedidos.size();
+            pedidos = com.paqrap.ingesta.ArchivoVentas.enLaCorrida(pedidos, mesPedidos, base, inicioHoras);
+            if (pedidos.isEmpty()) {
+                throw new IllegalArgumentException("El archivo de ventas de " + mesPedidos + " no tiene pedidos desde la fecha de inicio ("
+                        + inicio.toLocalDate() + " " + inicio.toLocalTime() + "). Elige una fecha de inicio dentro de ese mes.");
+            }
+            log.info("Archivo de ventas {}: {} de {} pedidos desde el inicio de la corrida.", mesPedidos, pedidos.size(), total);
+        }
 
         String runId = "run-" + clave.toLowerCase() + "-" + System.currentTimeMillis();
         List<BloqueoSim> bloqueos = new ArrayList<>();
         SimulationEngine motor = new SimulationEngine(config, AlgorithmSelector.seleccionar(params.getAlgoritmo(), maxIteraciones),
                 planificador, base, inicioHoras, flota, pedidos, bloqueos, params.getConfiguracion());
         if (lineasBloqueos != null && !lineasBloqueos.isEmpty()) agregarBloqueos(motor, lineasBloqueos);
+        int mantenimientos = 0;
+        if (lineasMantenimiento != null && !lineasMantenimiento.isEmpty()) {
+            mantenimientos = motor.programarMantenimientos(lineasMantenimiento.stream().map(MantenimientoSim::leer).toList());
+        }
 
         Corrida corrida = new Corrida(runId, clave, motor, new SimulationClock(factor));
         corrida.setTarea(ticks.scheduleAtFixedRate(() -> ejecutarTick(corrida), 0, tickMs, TimeUnit.MILLISECONDS));
         activasPorTipo.put(clave, corrida);
         porRunId.put(runId, corrida);
-        log.info("Corrida {} iniciada ({}, algoritmo {}, factor {}x, {} pedidos, {} bloqueos).",
+        log.info("Corrida {} iniciada ({}, algoritmo {}, factor {}x, {} pedidos, {} bloqueos, {} mantenimientos).",
                 runId, clave, motor.algoritmo.nombre(), factor, pedidos == null ? 0 : pedidos.size(),
-                lineasBloqueos == null ? 0 : lineasBloqueos.size());
+                lineasBloqueos == null ? 0 : lineasBloqueos.size(), mantenimientos);
         return corrida;
     }
 
@@ -128,6 +156,26 @@ public class ScenarioRunner {
             // Una excepción no capturada cancelaría silenciosamente la tarea periódica.
             log.error("Error en el tick de {}: {}", corrida.getRunId(), e.getMessage(), e);
         }
+    }
+
+    /**
+     * Cambia la velocidad de una simulación en curso. Solo se permiten las 5 velocidades de
+     * {@link SimulationClock#VELOCIDADES_SIMULACION}; la operación diaria corre siempre en tiempo real.
+     */
+    public Corrida cambiarVelocidad(String runId, int factor) {
+        Corrida corrida = porRunId.get(runId);
+        if (corrida == null) return null;
+        if (ScenarioConfig.DIARIO.equals(corrida.getEscenario())) {
+            throw new IllegalStateException("La operación diaria corre en tiempo real; su velocidad no se modifica.");
+        }
+        if (!corrida.getMotor().enCurso()) throw new IllegalStateException("La simulación ya terminó.");
+        if (!SimulationClock.VELOCIDADES_SIMULACION.contains(factor)) {
+            throw new IllegalArgumentException("Velocidad no permitida: x" + factor + ". Usa " + SimulationClock.VELOCIDADES_SIMULACION + ".");
+        }
+        corrida.getReloj().cambiarVelocidad(factor);
+        log.info("Corrida {}: velocidad cambiada a x{}.", runId, factor);
+        publisher.publicar(runId, SnapshotMapper.map(corrida));
+        return corrida;
     }
 
     public Corrida detener(String runId) {
