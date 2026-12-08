@@ -14,7 +14,13 @@ export const REGLAS_AVERIA: Record<1 | 2 | 3, string> = {
 }
 export const MAP_THEME = {
   fondo: '#eef2f7', lienzo: '#fbfcfe', grilla: '#e4eaf1', grillaMayor: '#cfd9e6', borde: '#b9c7d9', almacen: '#072d50', texto: '#233d5f',
-  bloqueo: '#d62839', averiado: '#c81e33', entregado: '#9aa8ba',
+  bloqueo: '#d62839', averiado: '#c81e33', entregado: '#9aa8ba', paradaComida: '#0369a1',
+}
+/** Hora (HH:MM) de un simTime DDdHHhMMm, sin el día. */
+export const horaDe = (simTime: string) => /^\d+d(\d{2})h(\d{2})m$/.exec(simTime)?.slice(1).join(':') ?? simTime
+/** Estado que se muestra de una unidad: en almuerzo o cena se indica junto con lo que estaba haciendo. */
+export function nombreEstadoVehiculo(vehicle: { estado: EstadoVehiculo; enParada?: boolean }, parada?: { nombre: string }): string {
+  return vehicle.enParada ? `En ${(parada?.nombre ?? 'parada de comida').toLowerCase()} · ${NOMBRES_ESTADO_VEHICULO[vehicle.estado]}` : NOMBRES_ESTADO_VEHICULO[vehicle.estado]
 }
 
 export type EstadoCarga = Semaforo | 'VACIO'

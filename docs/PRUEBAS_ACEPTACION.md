@@ -204,6 +204,7 @@ requisitos. Son una evidencia parcial y no reemplazan la ejecución del catálog
 | `SimulationEngineTest` · almacén | Envíos despachados y entregados de las últimas 4 h por almacén. | CP-039, CP-041 |
 | `ConfiguracionCorridaTest` | Capacidades por defecto (24, 8 y 4), validación de rangos y reglas de avería configurables. | CP-050 a 052, CP-060 a 062 |
 | `AStarGridRouterTest` | La distancia con bloqueos coincide con el camino construido en 3 000 casos aleatorios. | CP-067 |
+| `ParadasComidaTest`, `HorarioComidasTest` | En el almuerzo (14:00–15:00) y la cena (19:00–20:00) ninguna unidad se mueve, descarga ni sale del almacén (5D completa y casos controlados); retoman al terminar cada parada; las ETA y el planificador suman esas horas; el snapshot informa la parada en curso o la próxima con su nombre. | — (RF-030, parcial) |
 | `RendimientoMotorTest` | Tiempos del tick, del snapshot y del algoritmo con carga de colapso. | — |
 
 ## 5. Brechas conocidas frente al catálogo
@@ -215,7 +216,7 @@ antes de la ejecución:
 | --- | --- |
 | RF-019 | No existe la edición de la cantidad de un pedido registrado; por tanto, el bloqueo en ruta no tiene qué bloquear. |
 | RF-029 | Costo por km y velocidad por tipo son los del enunciado y no se editan en el programa (sí la capacidad). |
-| RF-030 | No se modela la disponibilidad del conductor por refrigerio o turno. |
+| RF-030 | Se modelan el almuerzo (14:00–15:00) y la cena (19:00–20:00) de toda la flota (todas las unidades detenidas); no se modela la disponibilidad individual de cada conductor ni por turno. |
 | RF-047 | La duración de la 5D la fija el servidor (160x, 45 min); el usuario no elige los minutos. |
 | RF-008 / RF-009 / RF-010 / RF-011 | Los estados avanzan solos con el motor; no hay una acción manual de actualización que rechazar. |
 | RF-012 | La marca de riesgo se expresa con el semáforo y el indicador de atraso; no hay un umbral U propio. |

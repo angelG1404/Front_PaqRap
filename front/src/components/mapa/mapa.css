@@ -164,3 +164,15 @@
 .clock-pill.sim-now time { color: #12375f; }
 .clock-pill.sim-elapsed time { color: #4531a8; }
 .clock-pill.real-now time { color: #007957; }
+
+/* Parada de almuerzo de la flota (14:00–15:00): banner sobre el mapa, insignia y estado de cada unidad. */
+.lunch-banner { position: absolute; top: 40px; right: 16px; z-index: 3; display: flex; align-items: center; gap: 8px; max-width: min(380px, calc(100% - 32px)); padding: 7px 12px; border-radius: 8px; background: #e0f2fe; border: 1px solid #7dd3fc; color: #0c4a6e; font-size: 12px; box-shadow: 0 4px 14px #0369a124; pointer-events: none; }
+.lunch-banner i { flex: 0 0 auto; width: 18px; height: 18px; border-radius: 50%; background: #0369a1; position: relative; }
+.lunch-banner i::before, .lunch-banner i::after { content: ''; position: absolute; top: 5px; width: 2px; height: 8px; background: white; }
+.lunch-banner i::before { left: 6px; }.lunch-banner i::after { left: 10px; }
+.legend-symbol.lunch { background: #0369a1; gap: 3px; display: flex; justify-content: center; align-items: center; }
+.legend-symbol.lunch i { width: 2.5px; height: 9px; background: white; }
+.unit-state > span.lunch { background: #e0f2fe; color: #075985; font-weight: 600; }
+.unit-lunch { margin: -4px 0 10px; padding: 6px 8px; border-radius: 5px; background: #f0f9ff; border-left: 3px solid #0369a1; color: #0c4a6e; font-size: 11px; }
+.entity-row.lunch { border-color: #bae6fd; background: #f6fbff; }
+@media (max-width: 900px) { .lunch-banner { right: 8px; max-width: calc(100% - 16px); top: 34px; font-size: 10px; } }

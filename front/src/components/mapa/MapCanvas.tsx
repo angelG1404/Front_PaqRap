@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import { ALMACENES, GRID_ALTO, GRID_ANCHO, GRILLA_INTERVALO } from '../../config/defaults'
-import { COLORES_CARGA, COLORES_AVERIA, estadoCarga, COLORES_SEMAFORO, COLORES_TIPO, MAP_THEME, NOMBRES_ESTADO_PEDIDO, NOMBRES_ESTADO_VEHICULO, NOMBRES_TIPO } from '../../config/theme'
+import { COLORES_CARGA, COLORES_AVERIA, estadoCarga, COLORES_SEMAFORO, COLORES_TIPO, MAP_THEME, NOMBRES_ESTADO_PEDIDO, NOMBRES_TIPO, horaDe, nombreEstadoVehiculo } from '../../config/theme'
 import type { AlmacenSnap, BloqueoSnap, PedidoSnap, Snapshot, TipoVehiculo, VehiculoSnap } from '../../types/snapshot'
 import { readableSimTime } from '../../services/simulationTime'
 import { distanceToSegment, headingOnPath, movementPath, pointOnPath, project, remainingPath, unproject, type Point, type Viewport } from './geometry'
@@ -135,7 +135,9 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
       ctx.beginPath(); ctx.arc(0, 0, selected ? 15 : 12.5, 0, Math.PI * 2)
       ctx.fillStyle = 'white'; ctx.fill(); ctx.strokeStyle = cargoColor; ctx.lineWidth = selected ? 3.2 : 2.4; ctx.stroke()
       ctx.beginPath(); ctx.arc(0, 0, 9.5, 0, Math.PI * 2); ctx.fillStyle = cargoColor; ctx.fill()
-      const moving = vehicle.estado === 'EN_RUTA' || vehicle.estado === 'REGRESANDO'
+      const lunch = !!vehicle.enParada && !broken
+      // En almuerzo o cena la unidad está detenida: sin flecha de avance.
+      const moving = (vehicle.estado === 'EN_RUTA' || vehicle.estado === 'REGRESANDO') && !lunch
       if (heading !== null && moving) {
         // Punta de flecha en el borde del icono, apuntando hacia donde avanza.
         ctx.save(); ctx.rotate(heading)
@@ -162,6 +164,10 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
       if (broken) {
         ctx.beginPath(); ctx.arc(9, -9, 6, 0, Math.PI * 2); ctx.fillStyle = 'white'; ctx.fill(); ctx.strokeStyle = breakdownColor; ctx.lineWidth = 1.5; ctx.stroke()
         ctx.fillStyle = breakdownColor; ctx.font = `700 9px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(vehicle.averia?.tipo ?? '!'), 9, -8.5)
+      } else if (lunch) {
+        // Insignia de parada de comida: pausa (dos barras) sobre fondo azul.
+        ctx.beginPath(); ctx.arc(9, -9, 6, 0, Math.PI * 2); ctx.fillStyle = MAP_THEME.paradaComida; ctx.fill(); ctx.strokeStyle = 'white'; ctx.lineWidth = 1.4; ctx.stroke()
+        ctx.fillStyle = 'white'; ctx.fillRect(6.6, -12, 1.8, 6); ctx.fillRect(9.6, -12, 1.8, 6)
       } else if (vehicle.estado === 'ATENDIENDO') {
         ctx.beginPath(); ctx.arc(9, -9, 5, 0, Math.PI * 2); ctx.fillStyle = COLORES_SEMAFORO.VERDE; ctx.fill()
         ctx.strokeStyle = 'white'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(6.8, -9); ctx.lineTo(8.6, -7.2); ctx.lineTo(11.3, -10.6); ctx.stroke()
@@ -236,7 +242,9 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
       const rows: string[] = []
       if (hit.kind === 'vehiculo') {
         const item = hit.item
-        rows.push(`${item.id} · ${NOMBRES_TIPO[item.tipo]}`, `${NOMBRES_ESTADO_VEHICULO[item.estado]} · ${item.carga}/${item.capacidad} paq.`)
+        rows.push(`${item.id} · ${NOMBRES_TIPO[item.tipo]}`, `${nombreEstadoVehiculo(item, scene.current.snapshot.paradaComida)} · ${item.carga}/${item.capacidad} paq.`)
+        const parada = scene.current.snapshot.paradaComida
+        if (item.enParada && parada) rows.push(`Detenida por ${parada.nombre.toLowerCase()} hasta las ${horaDe(parada.fin)}`)
         if (item.averia) rows.push(`Avería tipo ${item.averia.tipo} hasta ${readableSimTime(item.averia.hasta)}`)
         else if (item.proximaParada) rows.push(`→ ${item.proximaParada.pedidoId} · ETA ${item.proximaParada.eta ? readableSimTime(item.proximaParada.eta) : '—'}`)
         else if (item.estado === 'REGRESANDO') rows.push(`→ ${ALMACENES.find((a) => a.id === item.almacenBase)?.nombre ?? item.almacenBase}`)
@@ -247,7 +255,7 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
         else if (item.eta) rows.push(`ETA: ${readableSimTime(item.eta)}`)
       } else if (hit.kind === 'almacen') {
         const config = ALMACENES.find((a) => a.id === hit.item.id)
-        rows.push(config?.nombre ?? hit.item.id, hit.item.stock === null ? 'Stock infinito' : `Stock: ${hit.item.stock} unidades`, `Unidades estacionadas: ${hit.parked.length}`)
+        rows.push(config?.nombre ?? hit.item.id, hit.item.stock === null ? 'Stock infinito' : `Stock: ${hit.item.stock} unidades`, `Unidades estacionadas: ${hit.parked.length}${hit.parked.some((p) => p.enParada) ? ` (en ${(scene.current.snapshot.paradaComida?.nombre ?? 'parada de comida').toLowerCase()})` : ''}`)
       } else {
         rows.push(`Bloqueo ${hit.item.id}`, `${readableSimTime(hit.item.inicio)} → ${readableSimTime(hit.item.fin)}`)
       }

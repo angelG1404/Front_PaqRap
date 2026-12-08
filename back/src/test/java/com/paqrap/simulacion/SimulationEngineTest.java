@@ -54,8 +54,14 @@ class SimulationEngineTest {
         for (String algoritmo : List.of("ATS", "GREEDY")) {
             SimulationEngine motor = motor(ScenarioConfig.SIM_5D, algoritmo, pedidos("ventas_small.txt"), bloqueos("bloqueo_small.txt"));
             for (int i = 0; i < 1000 && motor.enCurso(); i++) motor.tick(DT_5D);
+            // Los pedidos registrados hasta aquí deben terminar de entregarse; almuerzo y cena pueden dejar alguno en camino.
+            List<PedidoSim> registrados = new ArrayList<>(motor.pedidos.values());
+            for (int i = 0; i < 200 && motor.enCurso()
+                    && registrados.stream().anyMatch(p -> p.estado != PedidoSim.Estado.ENTREGADO); i++) motor.tick(DT_5D);
             imprimir("5D " + algoritmo, motor);
-            assertEquals(motor.pedidos.size(), motor.entregados, algoritmo + " debe entregar todos los pedidos de ventas_small.txt");
+            assertTrue(registrados.stream().allMatch(p -> p.estado == PedidoSim.Estado.ENTREGADO),
+                    algoritmo + " debe entregar todos los pedidos de ventas_small.txt");
+            assertEquals(0, motor.entregadosTarde, algoritmo + " no debe entregar tarde");
         }
     }
 

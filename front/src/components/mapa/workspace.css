@@ -116,3 +116,4 @@
 .sort-bar > span { width: 100%; color: #64748b; font-size: 10px; font-weight: 600; }
 .sort-bar button { flex: 1; padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; color: #44596f; font-size: 11px; white-space: nowrap; }
 .sort-bar button[aria-pressed=true] { background: #123b62; border-color: #123b62; color: #fff; }
+.workspace-scenario .workspace-lunch { color: #075985; background: #e0f2fe; border-radius: 10px; padding: 1px 8px; font-weight: 600; align-self: flex-start; }

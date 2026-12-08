@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { FLOTA } from '../config/defaults'
-import { ICONOS_TIPO, NOMBRES_TIPO } from '../config/theme'
+import { ICONOS_TIPO, NOMBRES_TIPO, horaDe } from '../config/theme'
 import type { Snapshot, TipoVehiculo } from '../types/snapshot'
 import { formatDuration, formatFechaHoraMinuto, formatTranscurrido, readableSimTime } from '../services/simulationTime'
 import { useHoraActual } from '../hooks/useHoraActual'
@@ -31,6 +31,7 @@ export function MapPageHeader({ snapshot, escenario, onDetener, deteniendo, acci
       <div className="workspace-scenario"><h1>{daily ? 'Operación diaria' : escenario === '5D' ? 'Simulación 5D' : 'Colapso logístico'}</h1>
         <span>Inicio <time dateTime={snapshot?.inicioIso}>{snapshot?.inicioIso ? formatFechaHoraMinuto(snapshot.inicioIso) : '—'}</time></span>
         <span className={`workspace-status status-${estado ?? 'CONECTANDO'}`}>● {estado === 'COLAPSADO' ? 'Colapsada / congelada' : estado === 'FINALIZADO' ? 'Finalizada' : estado === 'DETENIDA' ? 'Detenida' : estado === 'EN_CURSO' ? 'En curso' : 'Conectando'}</span>
+        {estado === 'EN_CURSO' && snapshot?.paradaComida?.activo && <span className="workspace-lunch" title="Todas las unidades se detienen en el almuerzo (14:00–15:00) y la cena (19:00–20:00)">❚❚ {snapshot.paradaComida.nombre} de la flota hasta las {horaDe(snapshot.paradaComida.fin)}</span>}
       </div>
       <Ocupacion snapshot={snapshot} />
       {!daily && onDetener && estado === 'EN_CURSO' && <button type="button" className="stop-button" onClick={onDetener} disabled={deteniendo}>■ {deteniendo ? 'Deteniendo…' : 'Detener'}</button>}

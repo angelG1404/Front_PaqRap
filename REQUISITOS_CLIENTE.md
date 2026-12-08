@@ -61,7 +61,27 @@ API: `GET` y `PUT /api/escenarios/{runId}/configuracion` (el `PUT` es parcial); 
 `POST /api/escenarios/{tipo}/iniciar`. Interfaz: tarjetas editables en Parámetros y botón *Configuración* en el mapa.
 Orden de la lista: `MapaEnVivo` (barra *Ordenar por ocupación*).
 
-## 5. Dudas por confirmar con el cliente
+## 5. Paradas de comida de la flota (almuerzo y cena)
+
+Reglas acordadas con el equipo: el **almuerzo** dura **1 hora (14:00–15:00)** y cae en el turno de 07:00; la **cena**
+dura **1 hora (19:00–20:00)** y cae en el turno de 15:00. Ambas siguen las mismas reglas: toda la flota se detiene y la
+entrega en curso **se pausa y se retoma**. El turno de 23:00 no tiene parada. Aplica a los tres escenarios.
+
+| ID | Requisito | Estado |
+| --- | --- | --- |
+| RF-CL-22 | Todos los días todas las unidades se detienen por el almuerzo (14:00–15:00) y por la cena (19:00–20:00), y retoman al terminar cada parada. | Implementado |
+| RF-CL-23 | Durante una parada de comida las unidades no avanzan ni consumen su ruta: una unidad en camino se queda donde está, la descarga en curso se pausa y una unidad libre no sale del almacén (si recibe una ruta, sale al terminar la parada). Las averías siguen su propio reloj. | Implementado |
+| RF-CL-24 | Al terminar la parada cada unidad retoma lo que estaba haciendo (misma ruta, misma parada). | Implementado |
+| RF-CL-25 | Las entregas planificadas cuentan con las paradas: el planificador (ALNS, ATS y goloso) y las ETA suman la hora de almuerzo y la de cena cuando la ruta las atraviesa. | Implementado |
+| RF-CL-26 | La interfaz muestra la parada en curso con su nombre («Almuerzo» o «Cena»): aviso en la cabecera, banner sobre el mapa con las unidades detenidas, insignia de pausa en cada unidad, estado «En almuerzo» / «En cena» en la lista y en el panel de la unidad, y filtro «En almuerzo o cena». | Implementado |
+
+**Dónde está.** Regla: `model.HorarioComidas` (lista `PARADAS`). Motor: `SimulationEngine.avanzar`, `llegar`,
+`aplicarPlanSiEstaListo`, `actualizarEtas`. Planificador: `Route.calculateDeliveryTimesAndLateCount` y la
+disponibilidad de cada unidad en `lanzarPlanificacionSiCorresponde`. Snapshot: `paradaComida` (`tipo`, `nombre`,
+`activo`, `inicio`, `fin`), `vehiculos[].enParada` y `metricas.vehiculosEnParada`. Interfaz: `MapaEnVivo`,
+`MapCanvas` y `MapPageHeader`. Pruebas: `ParadasComidaTest` y `HorarioComidasTest`.
+
+## 6. Dudas por confirmar con el cliente
 
 1. **¿Qué significa «envíos y paquetes entregados»?** Se interpretó como dos indicadores por almacén: envíos que
    *salieron* del almacén en las últimas 4 h y paquetes *entregados* a clientes en ese lapso, para pedidos cuyo origen

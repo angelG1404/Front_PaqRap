@@ -24,7 +24,11 @@ export interface VehiculoSnap {
   paradas?: Parada[]
   averia?: AveriaSnap | null
   kmRecorridos?: number
+  /** Detenida por almuerzo (14:00–15:00) o cena (19:00–20:00); `estado` conserva lo que estaba haciendo. */
+  enParada?: boolean
 }
+/** Parada de comida de toda la flota (almuerzo 14–15 o cena 19–20): la que está en curso o, si no hay una, la próxima. */
+export interface ParadaComidaSnap { tipo: 'ALMUERZO' | 'CENA'; nombre: string; activo: boolean; inicio: string; fin: string; inicioIso: string; finIso: string; duracionMin: number }
 export interface PedidoSnap {
   id: string; clienteId: string; x: number; y: number; cantidad: number; registradoEn: string; deadline: string
   estado: EstadoPedido; vehiculoId: string | null; semaforo: Semaforo
@@ -45,7 +49,7 @@ export interface BloqueoSnap { id: string; puntos: [number, number][]; inicio: s
 export interface Metricas {
   pedidosTotal: number; entregados: number; enRuta: number; pendientes: number; atrasados: number
   costoTotal?: number; distanciaKm?: number; flota?: { auto: number; moto: number; bicicleta: number }
-  vehiculosOperando?: number; vehiculosAveriados?: number; pedidosPorIngresar?: number
+  vehiculosOperando?: number; vehiculosAveriados?: number; vehiculosEnParada?: number; pedidosPorIngresar?: number
 }
 export interface ResumenFinal {
   pedidosTotal: number; entregados: number; atrasados: number; noAsignados: number; costoTotal: number
@@ -62,6 +66,7 @@ export interface Snapshot {
   duracionSeg?: number
   factorVelocidad?: number
   algoritmo?: string
+  paradaComida?: ParadaComidaSnap
   vehiculos: VehiculoSnap[]
   pedidos: PedidoSnap[]
   almacenes: AlmacenSnap[]

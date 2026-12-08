@@ -110,9 +110,11 @@ public class Route {
     /**
      * Calculates arrival time and delivery timestamp for each order.
      * Service time per customer = 1.0 hour.
+     * Las paradas de comida (almuerzo 14:00–15:00 y cena 19:00–20:00, {@link HorarioComidas}) detienen el viaje y la descarga: si la ruta la
+     * atraviesa, las llegadas se corren una hora.
      */
     public double calculateDeliveryTimesAndLateCount(double[] deliveryTimesOut) {
-        double currentTime = startTimeHours;
+        double currentTime = HorarioComidas.finSiEnParada(startTimeHours);
         Location currentLoc = depot;
         double totalLateHours = 0.0;
         AStarGridRouter router = new AStarGridRouter(71, 51);
@@ -123,7 +125,7 @@ public class Route {
             double dist = router.calculateDistance(currentLoc, order.getDestination(), roadblocks, currentTime);
             double travelTime = vehicle.getType().travelTimeHours(dist);
 
-            currentTime += travelTime; // Travel to customer
+            currentTime = HorarioComidas.sumarHorasDeTrabajo(currentTime, travelTime); // Travel to customer
 
             if (deliveryTimesOut != null && i < deliveryTimesOut.length) {
                 deliveryTimesOut[i] = currentTime;
@@ -135,8 +137,8 @@ public class Route {
                 totalLateHours += (currentTime - deadline);
             }
 
-            // Unloading / Delivery service time: 1 hour at recipient
-            currentTime += 1.0;
+            // Unloading / Delivery service time: 1 hour at recipient (se pausa durante almuerzo y cena)
+            currentTime = HorarioComidas.sumarHorasDeTrabajo(currentTime, 1.0);
             currentLoc = order.getDestination();
         }
 
