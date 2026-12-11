@@ -27,6 +27,7 @@ final class ConstructorSolucionInicial {
             Vehicle unidad = new Vehicle(v.id(), v.tipo(), deposito);
             if (!instancia.capacidades().isEmpty()) unidad.setCapacities(instancia.capacidades());
             if (!instancia.velocidades().isEmpty()) unidad.setSpeeds(instancia.velocidades());
+            unidad.setComidas(v.comidas());
             Route ruta = new Route(unidad, deposito, v.disponibleDesdeHoras());
             ruta.setRoadblocks(instancia.bloqueos());
             ruta.setLimiteHoras(v.disponibleHastaHoras());

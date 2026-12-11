@@ -24,9 +24,9 @@ export const EXTENSIONES_PEDIDOS = ['.txt', '.csv']
 /** ##d##h##m seguido de ":" o ";" y los cinco campos (se separan por "," o ";"). */
 export const FORMATO_PEDIDO = /^(\d{1,2})d(\d{1,3})h(\d{1,3})m\s*[:;]\s*(.+)$/i
 export const FLOTA = [
-  { id: 'auto', nombre: 'Auto', cantidad: 10, capacidad: 24, velocidad: 40, costoKm: 8, color: COLORES_TIPO.AUTO },
-  { id: 'moto', nombre: 'Moto', cantidad: 15, capacidad: 8, velocidad: 25, costoKm: 6, color: COLORES_TIPO.MOTO },
-  { id: 'bicicleta', nombre: 'Bicicleta', cantidad: 12, capacidad: 4, velocidad: 12, costoKm: 3, color: COLORES_TIPO.BICICLETA },
+  { id: 'auto', nombre: 'Auto', cantidad: 28, capacidad: 24, velocidad: 40, costoKm: 8, color: COLORES_TIPO.AUTO },
+  { id: 'moto', nombre: 'Moto', cantidad: 52, capacidad: 8, velocidad: 25, costoKm: 6, color: COLORES_TIPO.MOTO },
+  { id: 'bicicleta', nombre: 'Bicicleta', cantidad: 64, capacidad: 4, velocidad: 12, costoKm: 3, color: COLORES_TIPO.BICICLETA },
 ] as const
 export const ALMACENES = [
   { id: 'CENTRAL', nombre: 'Almacén Central', x: 27, y: 14, capacidad: Infinity, recarga: 'Permanente' },

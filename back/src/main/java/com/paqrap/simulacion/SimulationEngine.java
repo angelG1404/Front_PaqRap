@@ -72,6 +72,10 @@ public class SimulationEngine {
     private boolean replanificarYa;
     PlanResultado ultimoPlan;
     int planificaciones;
+    /** Hay un plan recién aplicado: al cerrar el tick (con ETAs al día) se evalúa si conviene un desvío por urgencia. */
+    private boolean planRecienAplicado;
+    /** Unidades desviadas por urgencia en la corrida. */
+    int desvios;
 
     double costoTotal;
     double distanciaTotal;
@@ -105,6 +109,7 @@ public class SimulationEngine {
 
         for (ScenarioDefaults.AlmacenDef def : ScenarioDefaults.ALMACENES) almacenes.add(new AlmacenSim(cfg.almacen(def.id()), def.central()));
         crearFlota(flota == null || flota.isEmpty() ? ScenarioDefaults.FLOTA : flota);
+        for (VehiculoSim v : vehiculos) v.comidas.considerarAlmorzadoAntesDe(inicioHoras);
         this.capacidadMaxima = capacidadMaximaActual();
 
         List<Order> futuros = new ArrayList<>(pedidosArchivo == null ? List.of() : pedidosArchivo);
@@ -150,9 +155,97 @@ public class SimulationEngine {
             VehicleType tipo = ScenarioDefaults.TIPOS_FLOTA.get(t[0]);
             for (int i = 0; i < cantidad; i++) {
                 AlmacenSim base = central;
-                vehiculos.add(new VehiculoSim(String.format("%s%02d", t[1], i + 1), tipo, base));
+                // Hora preferida de almuerzo escalonada por unidad (TA01 desde la 2.ª hora del turno, TA02 desde la 3.ª…):
+                // las unidades libres no almuerzan todas a la vez.
+                vehiculos.add(new VehiculoSim(String.format("%s%02d", t[1], i + 1), tipo, base,
+                        new HorarioComidas(vehiculos.size() % HorarioComidas.RANURAS)));
             }
         }
+    }
+
+    /** Unidades por tipo de la flota vigente (sin contar las dadas de baja que aún terminan su trabajo). */
+    public synchronized Map<String, Integer> flotaActual() {
+        Map<String, Integer> r = new LinkedHashMap<>();
+        for (Map.Entry<String, VehicleType> e : List.of(Map.entry("auto", VehicleType.AUTO), Map.entry("moto", VehicleType.MOTO), Map.entry("bicicleta", VehicleType.BICI))) {
+            r.put(e.getKey(), (int) vehiculos.stream().filter(v -> v.tipo == e.getValue() && !v.deBaja).count());
+        }
+        return r;
+    }
+
+    /**
+     * Cambia en vivo la cantidad de unidades por tipo (operación diaria). Las nuevas aparecen libres en el almacén
+     * central con el siguiente número (TA29, TA30…). Para reducir, se retiran primero las libres sin ruta asignada (las
+     * de número más alto); si no alcanza, las demás quedan dadas de baja: terminan lo que llevan, no reciben rutas
+     * nuevas y se retiran al quedar libres. Devuelve la flota resultante.
+     */
+    public synchronized Map<String, Integer> ajustarFlota(Map<String, Integer> objetivo) {
+        if (!EN_CURSO.equals(estado)) throw new IllegalStateException("La corrida no está en curso.");
+        String[][] tipos = {{"auto", "TA"}, {"moto", "TM"}, {"bicicleta", "TB"}};
+        int total = 0;
+        for (String[] t : tipos) {
+            Integer n = objetivo.get(t[0]);
+            if (n == null) n = flotaActual().get(t[0]);
+            if (n < 0) throw new IllegalArgumentException("La cantidad de " + t[0] + " no puede ser negativa.");
+            if (n > 999) throw new IllegalArgumentException("Como máximo 999 unidades de " + t[0] + ".");
+            total += n;
+        }
+        if (total == 0) throw new IllegalArgumentException("La flota debe tener al menos una unidad.");
+        for (String[] t : tipos) {
+            if (!objetivo.containsKey(t[0])) continue;
+            VehicleType tipo = ScenarioDefaults.TIPOS_FLOTA.get(t[0]);
+            int deseado = objetivo.get(t[0]);
+            List<VehiculoSim> activas = new ArrayList<>(vehiculos.stream().filter(v -> v.tipo == tipo && !v.deBaja).toList());
+            if (deseado > activas.size()) {
+                int faltan = deseado - activas.size();
+                // Primero se reincorporan las dadas de baja que aún no se retiraron.
+                for (VehiculoSim v : vehiculos) {
+                    if (faltan == 0) break;
+                    if (v.tipo == tipo && v.deBaja) { v.deBaja = false; faltan--; }
+                }
+                int numero = vehiculos.stream().filter(v -> v.tipo == tipo).mapToInt(v -> numeroDe(v.id)).max().orElse(0);
+                AlmacenSim central = central();
+                for (int i = 0; i < faltan; i++) {
+                    HorarioComidas comidas = new HorarioComidas(vehiculos.size() % HorarioComidas.RANURAS);
+                    comidas.considerarAlmorzadoAntesDe(ahora);
+                    vehiculos.add(new VehiculoSim(String.format("%s%02d", t[1], ++numero), tipo, central, comidas));
+                }
+            } else if (deseado < activas.size()) {
+                int sobran = activas.size() - deseado;
+                activas.sort(Comparator.comparingInt((VehiculoSim v) -> numeroDe(v.id)).reversed());
+                for (VehiculoSim v : activas) {
+                    if (sobran == 0) break;
+                    if (v.estado == VehiculoSim.Estado.LIBRE && v.planPendiente.isEmpty() && v.mantenimiento == null) {
+                        vehiculos.remove(v);
+                        sobran--;
+                    }
+                }
+                for (VehiculoSim v : activas) {
+                    if (sobran == 0) break;
+                    if (!vehiculos.contains(v)) continue;
+                    v.deBaja = true;
+                    for (PedidoSim p : v.planPendiente) if (p.estado == PedidoSim.Estado.PLANIFICADO) p.liberar();
+                    v.planPendiente.clear();
+                    sobran--;
+                }
+            }
+        }
+        capacidadMaxima = capacidadMaximaActual();
+        replanificarYa = true;
+        return flotaActual();
+    }
+
+    private static int numeroDe(String id) {
+        try {
+            return Integer.parseInt(id.replaceAll("\\D", ""));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /** Retira las unidades dadas de baja que ya quedaron libres (sin ruta ni mantenimiento). */
+    private void retirarDadasDeBaja() {
+        vehiculos.removeIf(v -> v.deBaja && v.estado == VehiculoSim.Estado.LIBRE && v.planPendiente.isEmpty()
+                && v.mantenimiento == null && v.rescate == null);
     }
 
     // =====================================================================================
@@ -182,13 +275,19 @@ public class SimulationEngine {
             for (VehiculoSim v : vehiculos) avanzar(v, t0, t1);
         }
         actualizarMantenimientos();
+        retirarDadasDeBaja();
         asignarRescatesPendientes();
         // El plan se aplica apenas el algoritmo termina (desde su hilo, bajo el candado del motor). El tick lo espera un
         // momento SIN retener el candado, para que el snapshot de este tick ya muestre los pedidos despachados (antes se
         // veían "Pendiente" con unidades libres al lado) sin bloquear consultas ni registros mientras tanto.
         lanzarPlanificacionSiCorresponde();
         esperarPlanSinCandado();
+        almorzarUnidadesLibres(); // después de aplicar el plan: una unidad que recibió ruta sale en vez de almorzar
         actualizarEtas();
+        if (planRecienAplicado) {
+            planRecienAplicado = false;
+            desviarPorUrgencia();
+        }
         evaluarParada();
     }
 
@@ -276,7 +375,7 @@ public class SimulationEngine {
     // =====================================================================================
 
     /**
-     * Avanza una unidad de {@code t0} a {@code t1}. Las paradas de comida ({@link HorarioComidas}: almuerzo 14:00–15:00, cena 19:00–20:00) no
+     * Avanza una unidad de {@code t0} a {@code t1}. El almuerzo de la unidad ({@link HorarioComidas}: 1 h por turno, distinta para cada unidad) no
      * cuenta como tiempo de trabajo: la unidad no se mueve, la descarga en curso se pausa y nadie sale del almacén;
      * al terminar, cada una retoma lo que estaba haciendo. Las averías siguen su propio reloj.
      */
@@ -286,9 +385,9 @@ public class SimulationEngine {
         while (t < t1 - 1e-9 && guarda++ < 1000) {
             switch (v.estado) {
                 case LIBRE:
-                    // Ruta asignada durante la parada de comida: sale del almacén cuando este termina.
+                    // Ruta asignada durante la hora de almuerzo: sale del almacén cuando este termina.
                     if (v.planPendiente.isEmpty()) return;
-                    double salida = HorarioComidas.finSiEnParada(t);
+                    double salida = v.comidas.finSiEnParada(t);
                     if (salida > t1 + 1e-9) return;
                     t = salida;
                     List<PedidoSim> asignados = new ArrayList<>(v.planPendiente);
@@ -316,13 +415,13 @@ public class SimulationEngine {
                 case EN_RUTA:
                 case REGRESANDO:
                     double velocidad = velocidadDe(v.tipo);
-                    // Solo se avanza en horas de trabajo: durante la parada de comida no se recorre ni se consume la ruta.
-                    double disponibles = HorarioComidas.horasDeTrabajo(t, t1) * velocidad;
+                    // Solo se avanza en horas de trabajo: durante la hora de almuerzo no se recorre ni se consume la ruta.
+                    double disponibles = v.comidas.horasDeTrabajo(t, t1) * velocidad;
                     double recorridos = mover(v, disponibles);
                     v.kmRecorridos += recorridos;
                     distanciaTotal += recorridos;
                     costoTotal += recorridos * v.tipo.getCostPerKm();
-                    double llegada = HorarioComidas.sumarHorasDeTrabajo(t, recorridos / velocidad);
+                    double llegada = v.comidas.sumarHorasDeTrabajo(t, recorridos / velocidad);
                     if (v.camino.isEmpty() && llegada <= t1 + 1e-9) {
                         t = llegada;
                         llegar(v, t);
@@ -364,7 +463,7 @@ public class SimulationEngine {
             }
             PedidoSim p = v.paradaActual();
             if (p == null) {
-                iniciarRegreso(v, almacenMasCercano(v.x, v.y));
+                iniciarRegreso(v, almacenDeRegreso(v));
                 return;
             }
             p.llegadaHoras = t;
@@ -375,21 +474,24 @@ public class SimulationEngine {
                 v.paradas.get(i).etaHoras = t;
             }
             v.estado = VehiculoSim.Estado.ATENDIENDO;
-            // La descarga (1 h) se pausa si la alcanza una parada de comida y se retoma al terminar.
-            v.atendiendoHasta = HorarioComidas.sumarHorasDeTrabajo(t, HORAS_ENTREGA);
+            // La descarga (1 h) se pausa si la alcanza una hora de almuerzo y se retoma al terminar.
+            v.atendiendoHasta = v.comidas.sumarHorasDeTrabajo(t, HORAS_ENTREGA);
         } else if (v.estado == VehiculoSim.Estado.REGRESANDO) {
             AlmacenSim almacen = v.destinoAlmacen != null ? v.destinoAlmacen : almacenMasCercano(v.x, v.y);
             v.almacen = almacen;
             v.destinoAlmacen = null;
+            // Si vuelve con carga (un desvío por urgencia), los paquetes quedan en el almacén y vuelven a su stock.
+            if (v.carga > 0 && !almacen.central) almacen.stock = Math.min(almacen.capacidad, almacen.stock + v.carga);
             v.carga = 0;
+            v.desvio = null;
             v.paradas = new ArrayList<>();
             v.indiceParada = 0;
             if (v.mantenimiento != null) {
                 v.estado = VehiculoSim.Estado.MANTENIMIENTO;
                 return;
             }
-            // Si llega justo al empezar una parada de comida, queda libre con su plan y sale al terminar la parada.
-            if (!v.planPendiente.isEmpty() && !HorarioComidas.enParada(t)) {
+            // Si llega justo al empezar una hora de almuerzo, queda libre con su plan y sale al terminar la parada.
+            if (!v.planPendiente.isEmpty() && !v.comidas.enParada(t)) {
                 List<PedidoSim> plan = new ArrayList<>(v.planPendiente);
                 v.planPendiente.clear();
                 despachar(v, plan, t);
@@ -417,7 +519,7 @@ public class SimulationEngine {
             v.estado = VehiculoSim.Estado.EN_RUTA;
             trazarCamino(v, siguiente.x, siguiente.y);
         } else {
-            iniciarRegreso(v, almacenMasCercano(v.x, v.y));
+            iniciarRegreso(v, almacenDeRegreso(v));
         }
     }
 
@@ -438,17 +540,17 @@ public class SimulationEngine {
         trazarCamino(v, destino.x, destino.y);
     }
 
-    /** Sale del almacén donde está con los pedidos indicados; si no hay stock, va a cargar al central. */
+    /** Sale del almacén donde está con los pedidos indicados; si no hay stock, va a cargar al almacén con stock más cercano. */
     private void despachar(VehiculoSim v, List<PedidoSim> plan, double t) {
         int carga = plan.stream().mapToInt(p -> p.cantidad).sum();
         if (!v.almacen.retirar(carga)) {
-            AlmacenSim central = central();
+            AlmacenSim conStock = almacenConStock(v.x, v.y, carga, a -> a == v.almacen ? -1 : a.stock - reservadoEn(a, v));
             for (PedidoSim p : plan) {
                 p.estado = PedidoSim.Estado.PLANIFICADO;
                 p.vehiculoId = v.id;
             }
             v.planPendiente.addAll(plan);
-            iniciarRegreso(v, central);
+            iniciarRegreso(v, conStock);
             return;
         }
         v.paradas = new ArrayList<>(plan);
@@ -500,6 +602,33 @@ public class SimulationEngine {
 
     AlmacenSim almacenMasCercano(double x, double y) {
         return almacenes.stream().min(Comparator.comparingInt(a -> a.distanciaManhattan(x, y))).orElseThrow();
+    }
+
+    /**
+     * Almacén al que vuelve una unidad que terminó: el más cercano que pueda llenarla. Un intermedio cuenta solo si su
+     * stock, descontando la capacidad de las unidades que ya van hacia él, alcanza para la capacidad de esta; el central
+     * siempre alcanza. Así, cuando un intermedio se agota a mitad del día, las unidades dejan de volver a él para quedar
+     * paradas sin poder cargar (y el planificador deja de contar con salidas desde ahí).
+     */
+    AlmacenSim almacenDeRegreso(VehiculoSim v) {
+        int capacidad = capacidadDe(v.tipo);
+        return almacenConStock(v.x, v.y, capacidad, a -> a.stock - reservadoEn(a, v));
+    }
+
+    /** Capacidad de las unidades (salvo {@code excepto}) que vuelven a {@code a}: es lo que van a retirar de su stock. */
+    private int reservadoEn(AlmacenSim a, VehiculoSim excepto) {
+        int r = 0;
+        for (VehiculoSim o : vehiculos) {
+            if (o != excepto && o.estado == VehiculoSim.Estado.REGRESANDO && o.destinoAlmacen == a) r += capacidadDe(o.tipo);
+        }
+        return r;
+    }
+
+    private AlmacenSim almacenConStock(double x, double y, int capacidad, java.util.function.ToIntFunction<AlmacenSim> libre) {
+        return almacenes.stream()
+                .filter(a -> a.central || libre.applyAsInt(a) >= capacidad)
+                .min(Comparator.comparingInt(a -> a.distanciaManhattan(x, y)))
+                .orElseGet(this::central);
     }
 
     private AlmacenSim central() {
@@ -675,7 +804,7 @@ public class SimulationEngine {
             v.almacen = aqui;
             v.estado = VehiculoSim.Estado.LIBRE;
         } else {
-            iniciarRegreso(v, almacenMasCercano(v.x, v.y));
+            iniciarRegreso(v, almacenDeRegreso(v));
         }
         replanificarYa = true;
     }
@@ -684,7 +813,7 @@ public class SimulationEngine {
     // Rescate de los paquetes de una unidad averiada
     // =====================================================================================
 
-    /** Tiempo para pasar los paquetes de la unidad averiada a la rescatadora (se pausa en almuerzo y cena). */
+    /** Tiempo para pasar los paquetes de la unidad averiada a la rescatadora (se pausa en el almuerzo). */
     static final double HORAS_TRANSBORDO = 0.25;
     /** Todos los rescates de la corrida, en el orden en que se crearon. */
     final List<RescateSim> rescates = new ArrayList<>();
@@ -753,7 +882,7 @@ public class SimulationEngine {
         VehiculoSim mejor = null;
         double mejorHoras = Double.MAX_VALUE;
         for (VehiculoSim c : vehiculos) {
-            if (c == r.averiado || c.rescate != null || espacioLibre(c) < espacio) continue;
+            if (c == r.averiado || c.rescate != null || c.deBaja || espacioLibre(c) < espacio) continue;
             boolean apta = switch (c.estado) {
                 case LIBRE, REGRESANDO -> c.planPendiente.isEmpty() && c.mantenimiento == null;
                 case EN_RUTA -> true;
@@ -761,8 +890,8 @@ public class SimulationEngine {
             };
             if (!apta) continue;
             int[] desde = origenDeRuta(c);
-            // Hora de llegada al lugar de la avería, con el viaje detenido durante el almuerzo y la cena.
-            double horas = HorarioComidas.sumarHorasDeTrabajo(ahora,
+            // Hora de llegada al lugar de la avería, con el viaje detenido durante su almuerzo.
+            double horas = c.comidas.sumarHorasDeTrabajo(ahora,
                     rutas.distancia(desde[0], desde[1], punto[0], punto[1]) / velocidadDe(c.tipo));
             if (horas < mejorHoras) {
                 mejorHoras = horas;
@@ -793,7 +922,7 @@ public class SimulationEngine {
     private void iniciarTransbordo(VehiculoSim v, double t) {
         v.rescate.estado = RescateSim.Estado.TRANSBORDANDO;
         v.estado = VehiculoSim.Estado.ATENDIENDO;
-        v.atendiendoHasta = HorarioComidas.sumarHorasDeTrabajo(t, HORAS_TRANSBORDO);
+        v.atendiendoHasta = v.comidas.sumarHorasDeTrabajo(t, HORAS_TRANSBORDO);
     }
 
     /** Paquetes a bordo: la rescatadora sigue con sus pedidos y los rescatados, primero los que vencen antes. */
@@ -812,7 +941,7 @@ public class SimulationEngine {
         v.paradas = ruta;
         v.indiceParada = 0;
         if (ruta.isEmpty()) {
-            iniciarRegreso(v, almacenMasCercano(v.x, v.y));
+            iniciarRegreso(v, almacenDeRegreso(v));
         } else {
             v.estado = VehiculoSim.Estado.EN_RUTA;
             trazarCamino(v, ruta.get(0).x, ruta.get(0).y);
@@ -856,7 +985,7 @@ public class SimulationEngine {
             c.estado = VehiculoSim.Estado.EN_RUTA;
             trazarCamino(c, siguiente.x, siguiente.y);
         } else {
-            iniciarRegreso(c, almacenMasCercano(c.x, c.y));
+            iniciarRegreso(c, almacenDeRegreso(c));
         }
     }
 
@@ -898,24 +1027,28 @@ public class SimulationEngine {
         if (!hayPorSalir) return;
         if (!replanificarYa && (ahora - ultimaPlanificacion) * 60 < config.intervaloPlanMin()) return;
 
-        // Durante almuerzo o cena nadie sale: una unidad libre queda disponible al terminar la parada y el regreso se alarga.
+        // Cada unidad lleva una copia de su horario de almuerzo: el planificador sabe si ya almorzó en este turno y, si
+        // no, que se detendrá una hora (a más tardar a su hora límite, escalonada por unidad) y lo descuenta de sus llegadas.
         List<VehiculoDisponible> disponibles = new ArrayList<>();
+        // Stock de cada intermedio que aún no está comprometido con una salida de esta instancia: una unidad cuenta con
+        // salir de un intermedio solo si queda stock para llenarla; si no, sale desde el almacén con stock más cercano.
+        Map<AlmacenSim, Integer> stockLibre = new HashMap<>();
+        for (AlmacenSim a : almacenes) stockLibre.put(a, a.central ? Integer.MAX_VALUE : a.stock);
         for (VehiculoSim v : vehiculos) {
-            if (v.mantenimiento != null) continue; // en mantenimiento o volviendo a él: no se programa
+            if (v.mantenimiento != null || v.deBaja) continue; // en mantenimiento, volviendo a él o dada de baja: no se programa
             double hasta = proximoMantenimiento(v.id);
             if (v.estado == VehiculoSim.Estado.LIBRE) {
-                disponibles.add(new VehiculoDisponible(v.id, v.tipo, v.almacen.id, v.almacen.x, v.almacen.y,
-                        HorarioComidas.finSiEnParada(ahora), hasta));
+                disponibles.add(disponibleDesde(v, v.almacen, v.comidas.finSiEnParada(ahora), hasta, stockLibre));
             } else if (v.estado == VehiculoSim.Estado.REGRESANDO && v.destinoAlmacen != null) {
-                double llegada = HorarioComidas.sumarHorasDeTrabajo(ahora, v.kmRestantesTramo() / velocidadDe(v.tipo));
+                double llegada = v.comidas.sumarHorasDeTrabajo(ahora, v.kmRestantesTramo() / velocidadDe(v.tipo));
                 AlmacenSim a = v.destinoAlmacen;
-                disponibles.add(new VehiculoDisponible(v.id, v.tipo, a.id, a.x, a.y, llegada, hasta));
+                disponibles.add(disponibleDesde(v, a, llegada, hasta, stockLibre));
             } else {
                 // Repartiendo: también puede recibir su próxima ruta, desde el almacén al que volverá y a la hora en que
                 // quedará libre. Así el planificador puede preferir un auto que se libera en 20 min a comprometer
                 // ahora una bicicleta en un viaje de 4 h (y la bicicleta queda para un pedido cercano).
                 Liberacion l = liberacion(v);
-                if (l != null) disponibles.add(new VehiculoDisponible(v.id, v.tipo, l.almacen().id, l.almacen().x, l.almacen().y, l.horas(), hasta));
+                if (l != null) disponibles.add(disponibleDesde(v, l.almacen(), l.horas(), hasta, stockLibre));
             }
         }
         if (disponibles.isEmpty()) return;
@@ -949,7 +1082,7 @@ public class SimulationEngine {
 
     /**
      * Cuándo y dónde queda libre una unidad en ruta o descargando: termina sus paradas (viaje y 1 h de descarga por
-     * punto, con almuerzo y cena) y vuelve al almacén más cercano a la última, como hace el motor. Null si no aplica
+     * punto, con su almuerzo) y vuelve al almacén más cercano a la última, como hace el motor. Null si no aplica
      * (rescate o transbordo en curso, o sin paradas por delante).
      */
     Liberacion liberacion(VehiculoSim v) {
@@ -960,7 +1093,7 @@ public class SimulationEngine {
         int inicio;
         if (v.estado == VehiculoSim.Estado.EN_RUTA) {
             if (v.paradaActual() == null) return null;
-            t = HorarioComidas.sumarHorasDeTrabajo(ahora, v.kmRestantesTramo() / velocidad);
+            t = v.comidas.sumarHorasDeTrabajo(ahora, v.kmRestantesTramo() / velocidad);
             previo = null;
             inicio = v.indiceParada;
         } else if (v.estado == VehiculoSim.Estado.ATENDIENDO) {
@@ -977,15 +1110,32 @@ public class SimulationEngine {
         for (int i = inicio; i < v.paradas.size(); i++) {
             PedidoSim p = v.paradas.get(i);
             if (p.mismoPunto(anterior)) continue;
-            if (previo != null) t = HorarioComidas.sumarHorasDeTrabajo(t, rutas.distancia(previo[0], previo[1], p.x, p.y) / velocidad);
-            t = HorarioComidas.sumarHorasDeTrabajo(t, HORAS_ENTREGA);
+            if (previo != null) t = v.comidas.sumarHorasDeTrabajo(t, rutas.distancia(previo[0], previo[1], p.x, p.y) / velocidad);
+            t = v.comidas.sumarHorasDeTrabajo(t, HORAS_ENTREGA);
             previo = new int[]{p.x, p.y};
             anterior = p;
         }
         if (previo == null) return null;
         AlmacenSim almacen = almacenMasCercano(previo[0], previo[1]);
-        t = HorarioComidas.sumarHorasDeTrabajo(t, rutas.distancia(previo[0], previo[1], almacen.x, almacen.y) / velocidad);
+        t = v.comidas.sumarHorasDeTrabajo(t, rutas.distancia(previo[0], previo[1], almacen.x, almacen.y) / velocidad);
         return new Liberacion(almacen, t);
+    }
+
+    /**
+     * Unidad disponible para el planificador desde el almacén {@code a} a la hora {@code desde}. Si {@code a} es un
+     * intermedio sin stock libre para llenarla, sale del almacén con stock más cercano, tras el viaje hasta él (es lo
+     * que hará: {@link #despachar} la manda a cargar si no puede retirar). Descuenta su capacidad del stock libre.
+     */
+    private VehiculoDisponible disponibleDesde(VehiculoSim v, AlmacenSim a, double desde, double hasta, Map<AlmacenSim, Integer> stockLibre) {
+        int capacidad = capacidadDe(v.tipo);
+        AlmacenSim origen = a;
+        double t = desde;
+        if (!a.central && stockLibre.get(a) < capacidad) {
+            origen = almacenConStock(a.x, a.y, capacidad, stockLibre::get);
+            t = v.comidas.sumarHorasDeTrabajo(desde, rutas.distancia(a.x, a.y, origen.x, origen.y) / velocidadDe(v.tipo));
+        }
+        if (!origen.central) stockLibre.merge(origen, -capacidad, Integer::sum);
+        return new VehiculoDisponible(v.id, v.tipo, origen.id, origen.x, origen.y, t, hasta, v.comidas.copia());
     }
 
     /** Tiempo real máximo (ms) que el tick espera al plan recién lanzado; si tarda más, se aplica al terminar. */
@@ -1029,10 +1179,11 @@ public class SimulationEngine {
     private void aplicarPlan(PlanResultado resultado) {
         ultimoPlan = resultado;
         planificaciones++;
+        planRecienAplicado = true;
 
         for (String vehiculoId : vehiculosDelPlan) {
             VehiculoSim v = buscarVehiculo(vehiculoId);
-            if (v == null || v.mantenimiento != null || v.rescate != null) continue;
+            if (v == null || v.mantenimiento != null || v.rescate != null || v.deBaja) continue;
             boolean repartiendo = v.estado == VehiculoSim.Estado.EN_RUTA || v.estado == VehiculoSim.Estado.ATENDIENDO;
             if (v.estado != VehiculoSim.Estado.LIBRE && v.estado != VehiculoSim.Estado.REGRESANDO && !repartiendo) continue;
 
@@ -1058,10 +1209,13 @@ public class SimulationEngine {
 
             // Prioridad del negocio: atender al cliente lo antes posible. Una unidad libre sale apenas recibe pedidos,
             // sin esperar a llenarse; el planificador ya agrupa en un viaje los pedidos que no conviene repartir.
-            if (v.estado == VehiculoSim.Estado.LIBRE && !HorarioComidas.enParada(ahora)) {
+            // Si empezó a almorzar en el almacén mientras se calculaba este plan (el planificador la creía libre), deja
+            // el almuerzo para después y sale ya: almorzará en otro momento libre o, a más tardar, a su hora límite.
+            if (v.estado == VehiculoSim.Estado.LIBRE) v.comidas.cancelarAlmuerzoIniciadoDesde(ahora, ultimaPlanificacion);
+            if (v.estado == VehiculoSim.Estado.LIBRE && !v.comidas.enParada(ahora)) {
                 despachar(v, nuevos, ahora);
             } else {
-                // Regresando, o libre en plena parada de comida: sale con estos pedidos al llegar o al terminar la parada.
+                // Regresando, o libre en plena hora de almuerzo: sale con estos pedidos al llegar o al terminar la parada.
                 for (PedidoSim p : nuevos) {
                     p.estado = PedidoSim.Estado.PLANIFICADO;
                     p.vehiculoId = vehiculoId;
@@ -1071,33 +1225,127 @@ public class SimulationEngine {
         }
     }
 
+    // =====================================================================================
+    // Replanificación por urgencia: desvío de unidades en ruta
+    // =====================================================================================
+
+    /** Solo se desvía por lotes cuyo plazo vence dentro de estas horas (los urgentes). */
+    static final double HORIZONTE_URGENCIA_HORAS = 8.0;
+    /** Una unidad se desvía solo si a cada lote que lleva le quedan al menos estas horas de plazo (puede esperar). */
+    static final double HOLGURA_CARGA_DESVIO_HORAS = 12.0;
+
+    /**
+     * Si el plan recién aplicado deja lotes urgentes sin llegar a tiempo (sin unidad, o con una llegada estimada
+     * posterior a su plazo), desvía unidades que van en ruta con carga que puede esperar: dejan su ruta, vuelven al
+     * almacén desde el que llegan antes a un lote urgente, dejan ahí su carga (vuelve a la cola de pendientes, y al
+     * stock si es un intermedio) y quedan disponibles para salir con los urgentes. Se desvían, de la que llega antes a
+     * la que llega después, solo las que llegarían a tiempo y hasta cubrir los paquetes urgentes en riesgo; luego se
+     * replanifica de inmediato. No se desvía una unidad que está descargando, rescatando o yendo a mantenimiento.
+     */
+    private void desviarPorUrgencia() {
+        List<PedidoSim> enRiesgo = new ArrayList<>();
+        for (PedidoSim p : pedidos.values()) {
+            if (p.estado != PedidoSim.Estado.PENDIENTE && p.estado != PedidoSim.Estado.PLANIFICADO) continue;
+            if (p.rescate != null || p.deadlineHoras <= ahora || p.deadlineHoras - ahora > HORIZONTE_URGENCIA_HORAS) continue;
+            if (p.etaHoras != null && p.etaHoras <= p.deadlineHoras + 1e-6) continue;
+            enRiesgo.add(p);
+        }
+        if (enRiesgo.isEmpty()) return;
+        enRiesgo.sort(Comparator.comparingDouble(p -> p.deadlineHoras));
+        int necesario = enRiesgo.stream().mapToInt(p -> p.cantidad).sum();
+        // Lo que ya cubren las unidades desviadas que todavía no recibieron su nueva ruta.
+        for (VehiculoSim v : vehiculos) {
+            if (v.desvio != null && v.estado == VehiculoSim.Estado.REGRESANDO && v.planPendiente.isEmpty()) necesario -= capacidadDe(v.tipo);
+        }
+        if (necesario <= 0) return;
+
+        // Puntos distintos en riesgo, con el plazo más próximo de cada uno.
+        Map<String, PedidoSim> puntos = new LinkedHashMap<>();
+        for (PedidoSim p : enRiesgo) puntos.putIfAbsent(p.x + "," + p.y, p);
+
+        record Opcion(VehiculoSim v, AlmacenSim almacen, double llegada, PedidoSim urgente) {
+        }
+        List<Opcion> opciones = new ArrayList<>();
+        for (VehiculoSim v : vehiculos) {
+            if (v.estado != VehiculoSim.Estado.EN_RUTA || v.rescate != null || v.mantenimiento != null || v.desvio != null) continue;
+            boolean puedeEsperar = true;
+            for (int i = v.indiceParada; i < v.paradas.size() && puedeEsperar; i++) {
+                PedidoSim q = v.paradas.get(i);
+                if (q.estado == PedidoSim.Estado.EN_RUTA && q.deadlineHoras - ahora < HOLGURA_CARGA_DESVIO_HORAS) puedeEsperar = false;
+            }
+            if (!puedeEsperar) continue;
+            double velocidad = velocidadDe(v.tipo);
+            int[] o = origenDeRuta(v);
+            double kmHastaNodo = Math.abs(v.x - o[0]) + Math.abs(v.y - o[1]);
+            Opcion mejor = null;
+            for (AlmacenSim a : almacenes) {
+                if (!a.central && a.stock <= 0) continue;
+                double enAlmacen = v.comidas.sumarHorasDeTrabajo(ahora, (kmHastaNodo + rutas.distancia(o[0], o[1], a.x, a.y)) / velocidad);
+                for (PedidoSim p : puntos.values()) {
+                    double llegada = v.comidas.sumarHorasDeTrabajo(enAlmacen, rutas.distancia(a.x, a.y, p.x, p.y) / velocidad);
+                    if (llegada > p.deadlineHoras) continue;
+                    if (mejor == null || llegada < mejor.llegada()) mejor = new Opcion(v, a, llegada, p);
+                }
+            }
+            if (mejor != null) opciones.add(mejor);
+        }
+        opciones.sort(Comparator.comparingDouble(Opcion::llegada));
+        int cubierto = 0;
+        for (Opcion op : opciones) {
+            if (cubierto >= necesario) break;
+            desviar(op.v(), op.almacen(), op.urgente());
+            cubierto += capacidadDe(op.v().tipo);
+        }
+        if (cubierto > 0) replanificarYa = true;
+    }
+
+    /** Interrumpe la ruta de la unidad: sus lotes vuelven a la cola y ella regresa al almacén indicado. */
+    private void desviar(VehiculoSim v, AlmacenSim almacen, PedidoSim urgente) {
+        int devueltos = 0;
+        for (int i = v.indiceParada; i < v.paradas.size(); i++) {
+            PedidoSim p = v.paradas.get(i);
+            if (p.estado == PedidoSim.Estado.ENTREGADO) continue;
+            p.liberar();
+            devueltos++;
+        }
+        for (PedidoSim p : v.planPendiente) if (p.estado == PedidoSim.Estado.PLANIFICADO) p.liberar();
+        v.planPendiente.clear();
+        v.paradas = new ArrayList<>();
+        v.indiceParada = 0;
+        v.desvio = new VehiculoSim.Desvio(almacen.id, ahora, devueltos, urgente.origenId, urgente.deadlineHoras);
+        desvios++;
+        iniciarRegreso(v, almacen);
+        log.info("Desvío por urgencia: {} deja su ruta ({} lotes vuelven a la cola) y va a {} por {} (vence {}).",
+                v.id, devueltos, almacen.id, urgente.origenId, SimTime.formato(urgente.deadlineHoras));
+    }
+
 
     // =====================================================================================
     // ETA, semáforo y condición de parada
     // =====================================================================================
 
-    /** ETA de cada parada; el viaje y la descarga se detienen durante la parada de comida (14:00–15:00) y la cena (19:00–20:00). */
+    /** ETA de cada parada; el viaje y la descarga se detienen durante el almuerzo de cada unidad. */
     private void actualizarEtas() {
         for (VehiculoSim v : vehiculos) {
             double velocidad = velocidadDe(v.tipo);
             switch (v.estado) {
                 case EN_RUTA -> {
-                    double t = HorarioComidas.sumarHorasDeTrabajo(ahora, v.kmRestantesTramo() / velocidad);
+                    double t = v.comidas.sumarHorasDeTrabajo(ahora, v.kmRestantesTramo() / velocidad);
                     if (v.rescate != null) {
                         // Primero llega a la averiada y transborda; luego sigue con todas sus paradas.
-                        estimarParadas(paradasTrasRescate(v), 0, HorarioComidas.sumarHorasDeTrabajo(t, HORAS_TRANSBORDO), v.rescate.punto(), velocidad);
+                        estimarParadas(paradasTrasRescate(v), 0, v.comidas.sumarHorasDeTrabajo(t, HORAS_TRANSBORDO), v.rescate.punto(), velocidad, v.comidas);
                     } else {
-                        estimarParadas(v.paradas, v.indiceParada, t, null, velocidad);
+                        estimarParadas(v.paradas, v.indiceParada, t, null, velocidad, v.comidas);
                     }
                 }
                 case ATENDIENDO -> {
                     if (transbordando(v)) {
-                        estimarParadas(paradasTrasRescate(v), 0, v.atendiendoHasta, v.rescate.punto(), velocidad);
+                        estimarParadas(paradasTrasRescate(v), 0, v.atendiendoHasta, v.rescate.punto(), velocidad, v.comidas);
                         continue;
                     }
                     PedidoSim actual = v.paradaActual();
                     if (actual != null) {
-                        estimarParadas(v.paradas, v.indiceParada + 1, v.atendiendoHasta, new int[]{actual.x, actual.y}, velocidad);
+                        estimarParadas(v.paradas, v.indiceParada + 1, v.atendiendoHasta, new int[]{actual.x, actual.y}, velocidad, v.comidas);
                     }
                 }
                 default -> {
@@ -1106,20 +1354,20 @@ public class SimulationEngine {
             // Próxima ruta ya planificada para una unidad que todavía reparte: sale al volver al almacén.
             if ((v.estado == VehiculoSim.Estado.EN_RUTA || v.estado == VehiculoSim.Estado.ATENDIENDO) && !v.planPendiente.isEmpty()) {
                 Liberacion l = liberacion(v);
-                if (l != null) estimarParadas(v.planPendiente, 0, l.horas(), new int[]{l.almacen().x, l.almacen().y}, velocidad);
+                if (l != null) estimarParadas(v.planPendiente, 0, l.horas(), new int[]{l.almacen().x, l.almacen().y}, velocidad, v.comidas);
             }
             switch (v.estado) {
                 case REGRESANDO -> {
                     if (!v.planPendiente.isEmpty() && v.destinoAlmacen != null) {
-                        double t = HorarioComidas.sumarHorasDeTrabajo(ahora, v.kmRestantesTramo() / velocidad);
-                        estimarParadas(v.planPendiente, 0, t, new int[]{v.destinoAlmacen.x, v.destinoAlmacen.y}, velocidad);
+                        double t = v.comidas.sumarHorasDeTrabajo(ahora, v.kmRestantesTramo() / velocidad);
+                        estimarParadas(v.planPendiente, 0, t, new int[]{v.destinoAlmacen.x, v.destinoAlmacen.y}, velocidad, v.comidas);
                     }
                 }
                 case LIBRE -> {
-                    // Ruta asignada durante la parada de comida: sale del almacén a las 15:00.
+                    // Ruta asignada durante la hora de almuerzo: sale del almacén al terminar su almuerzo.
                     if (!v.planPendiente.isEmpty()) {
-                        estimarParadas(v.planPendiente, 0, HorarioComidas.finSiEnParada(ahora),
-                                new int[]{v.almacen.x, v.almacen.y}, velocidad);
+                        estimarParadas(v.planPendiente, 0, v.comidas.finSiEnParada(ahora),
+                                new int[]{v.almacen.x, v.almacen.y}, velocidad, v.comidas);
                     }
                 }
                 default -> {
@@ -1132,7 +1380,7 @@ public class SimulationEngine {
      * Si {@code desde} es null, {@code t} ya es la llegada a la primera parada; si no, {@code t} es la
      * hora de salida desde ese punto.
      */
-    private void estimarParadas(List<PedidoSim> paradas, int inicio, double t, int[] desde, double velocidad) {
+    private void estimarParadas(List<PedidoSim> paradas, int inicio, double t, int[] desde, double velocidad, HorarioComidas comidas) {
         int[] previo = desde;
         PedidoSim anterior = null;
         for (int i = inicio; i < paradas.size(); i++) {
@@ -1142,9 +1390,9 @@ public class SimulationEngine {
                 p.etaHoras = anterior.etaHoras;
                 continue;
             }
-            if (previo != null) t = HorarioComidas.sumarHorasDeTrabajo(t, rutas.distancia(previo[0], previo[1], p.x, p.y) / velocidad);
+            if (previo != null) t = comidas.sumarHorasDeTrabajo(t, rutas.distancia(previo[0], previo[1], p.x, p.y) / velocidad);
             p.etaHoras = t;
-            t = HorarioComidas.sumarHorasDeTrabajo(t, HORAS_ENTREGA);
+            t = comidas.sumarHorasDeTrabajo(t, HORAS_ENTREGA);
             previo = new int[]{p.x, p.y};
             anterior = p;
         }
@@ -1221,6 +1469,50 @@ public class SimulationEngine {
         r.put("deadline", SimTime.iso(fechaBase, ahora + horizonteHoras));
         r.put("estado", "PENDIENTE");
         r.put("partes", partes.size());
+        return r;
+    }
+
+    /** Mes calendario del momento actual de la corrida (en la operación diaria, el mes real del servidor). */
+    public synchronized java.time.YearMonth mesActual() {
+        return java.time.YearMonth.from(fechaBase.plusSeconds(Math.round(ahora * 3600)));
+    }
+
+    /** Hora de la corrida en que empieza el día 1 de {@code mes} (negativa si ese día es anterior al inicio de la corrida). */
+    public double horaInicioDelMes(java.time.YearMonth mes) {
+        return java.time.temporal.ChronoUnit.MILLIS.between(fechaBase, mes.atDay(1).atStartOfDay()) / 3_600_000.0;
+    }
+
+    /**
+     * Registra en la operación diaria los pedidos de un archivo con el formato de ventas ({@code ##d##h##m:x,y,cliente,
+     * cantidad,plazo}). El día y la hora de cada registro son del mes {@code mes}: si ese momento ya pasó (o es ahora),
+     * el pedido se registra en este instante y su plazo corre desde ahora, como uno ingresado a mano; si es futuro,
+     * queda programado y entra a esa hora. Devuelve cuántos entraron ahora y cuántos quedaron programados.
+     */
+    public synchronized Map<String, Integer> registrarPedidosArchivo(List<Order> pedidosDelMes, java.time.YearMonth mes) {
+        if (!EN_CURSO.equals(estado)) throw new IllegalStateException("La corrida no está en curso.");
+        double inicioMes = horaInicioDelMes(mes);
+        int inmediatos = 0, programados = 0;
+        for (Order o : pedidosDelMes) {
+            String id = String.format("ORD-%05d", ++contadorPedidos);
+            Location d = o.getDestination();
+            String cliente = d.getId();
+            Location destino = new Location(cliente, cliente, d.getX(), d.getY(), Location.LocationType.CUSTOMER);
+            double momento = inicioMes + o.getPlacementTimeHours();
+            if (momento <= ahora + 1e-9) {
+                agregarPedido(new Order(id, destino, o.getQuantity(), ahora, o.getMaxDeliveryWindowHours()), cliente);
+                inmediatos++;
+            } else {
+                Order futuro = new Order(id, destino, o.getQuantity(), momento, o.getMaxDeliveryWindowHours());
+                int i = siguienteFuturo;
+                while (i < pedidosFuturos.size() && pedidosFuturos.get(i).getPlacementTimeHours() <= momento) i++;
+                pedidosFuturos.add(i, futuro);
+                programados++;
+            }
+        }
+        if (inmediatos > 0) replanificarYa = true;
+        Map<String, Integer> r = new LinkedHashMap<>();
+        r.put("registrados", inmediatos);
+        r.put("programados", programados);
         return r;
     }
 
@@ -1428,14 +1720,23 @@ public class SimulationEngine {
         return planToken != null;
     }
 
-    /** {@code true} en almuerzo (14:00–15:00) o cena (19:00–20:00): toda la flota está detenida. */
-    boolean paradaActiva() {
-        return HorarioComidas.enParada(ahora);
+    /** La unidad está en su hora de almuerzo (una averiada o en mantenimiento sigue figurando como tal). */
+    boolean enParada(VehiculoSim v) {
+        return v.comidas.enParada(ahora) && v.estado != VehiculoSim.Estado.AVERIADO && v.estado != VehiculoSim.Estado.MANTENIMIENTO;
     }
 
-    /** Una unidad averiada sigue figurando como averiada; el resto queda detenido mientras dura la parada de comida. */
-    boolean enParada(VehiculoSim v) {
-        return paradaActiva() && v.estado != VehiculoSim.Estado.AVERIADO && v.estado != VehiculoSim.Estado.MANTENIMIENTO;
+    /**
+     * Almuerzo en el almacén: una unidad libre, sin ruta asignada, desde su hora preferida del turno, almuerza de
+     * inmediato (aprovecha el tiempo sin trabajo). Las que no tengan un momento libre almuerzan a su hora límite
+     * del turno (escalonada por unidad), donde estén ({@link HorarioComidas}).
+     */
+    private void almorzarUnidadesLibres() {
+        for (VehiculoSim v : vehiculos) {
+            if (v.estado != VehiculoSim.Estado.LIBRE || !v.planPendiente.isEmpty() || v.mantenimiento != null || v.rescate != null) continue;
+            // Un plan en curso la cuenta como libre ya: se espera a ese plan antes de mandarla a almorzar.
+            if (planToken != null && vehiculosDelPlan.contains(v.id)) continue;
+            v.comidas.almorzarSiLibre(ahora);
+        }
     }
 
     // =====================================================================================

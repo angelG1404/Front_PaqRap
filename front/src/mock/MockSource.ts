@@ -82,7 +82,7 @@ export class MockSource implements SnapshotSource {
     this.startedAt = Date.now()
     const vehiculos: VehiculoSnap[] = FLOTA.flatMap((config) => Array.from({ length: config.cantidad }, (_, index) => {
       const base = ALMACENES[index % ALMACENES.length]
-      // Separación inicial para que las 37 unidades puedan inspeccionarse.
+      // Separación inicial para que todas las unidades puedan inspeccionarse.
       const group = FLOTA.indexOf(config)
       const x = Math.min(GRID_ANCHO, Math.max(0, base.x + (index % 5 - 2) * 3 + group))
       const y = Math.min(GRID_ALTO, Math.max(0, base.y + (Math.floor(index / 5) - 1) * 4 + group * 2))

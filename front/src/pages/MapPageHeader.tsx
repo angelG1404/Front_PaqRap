@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { FLOTA } from '../config/defaults'
-import { ICONOS_TIPO, NOMBRES_TIPO, horaDe } from '../config/theme'
+import { ICONOS_TIPO, NOMBRES_TIPO } from '../config/theme'
 import type { Snapshot, TipoVehiculo } from '../types/snapshot'
 import { formatDuration, formatFechaHoraMinuto, formatTranscurrido, readableSimTime } from '../services/simulationTime'
 import { useHoraActual } from '../hooks/useHoraActual'
@@ -27,6 +27,10 @@ export function MapPageHeader({ snapshot, escenario, onDetener, deteniendo, acci
   const daily = escenario === 'DIARIO'
   const estado = snapshot?.estado
   const flota = snapshot?.metricas.flota
+  // No hay almuerzo común: cada unidad almuerza 1 h por turno a su hora; se indica cuántas están detenidas ahora.
+  const almorzando = snapshot?.metricas.vehiculosEnParada ?? snapshot?.vehiculos.filter((v) => v.enParada).length ?? 0
+  // Unidades que ahora mismo dejaron su ruta para volver por pedidos urgentes (replanificación por urgencia).
+  const desviadas = snapshot?.vehiculos.filter((v) => v.desvio).length ?? 0
   const titulo = daily ? 'Operación diaria' : escenario === '5D' ? 'Simulación 5D' : 'Colapso logístico'
   const reloj = daily ? formatFechaHoraMinuto(ahora) : snapshot ? formatFechaHoraMinuto(snapshot.simTimeIso) : '—'
   const opciones = !daily && !USE_MOCK ? snapshot?.velocidadesDisponibles ?? [] : []
@@ -44,7 +48,8 @@ export function MapPageHeader({ snapshot, escenario, onDetener, deteniendo, acci
           <strong>{titulo}</strong>
           <time dateTime={daily ? ahora : snapshot?.simTimeIso}>{reloj}</time>
           <span>Entregados <b>{snapshot?.metricas.entregados ?? '—'} / {snapshot?.metricas.pedidosTotal ?? '—'}</b></span>
-          {estado === 'EN_CURSO' && snapshot?.paradaComida?.activo && <span className="workspace-lunch">❚❚ {snapshot.paradaComida.nombre} hasta las {horaDe(snapshot.paradaComida.fin)}</span>}
+          {estado === 'EN_CURSO' && almorzando > 0 && <span className="workspace-lunch">❚❚ {almorzando} almorzando</span>}
+          {estado === 'EN_CURSO' && desviadas > 0 && <span className="workspace-diversion">↺ {desviadas} desviadas</span>}
           {velocidad(true)}
           {detener}
         </div>
@@ -63,7 +68,8 @@ export function MapPageHeader({ snapshot, escenario, onDetener, deteniendo, acci
         <div className="workspace-scenario"><h1>{titulo}</h1>
           <span>Inicio <time dateTime={snapshot?.inicioIso}>{snapshot?.inicioIso ? formatFechaHoraMinuto(snapshot.inicioIso) : '—'}</time></span>
           <span className={`workspace-status status-${estado ?? 'CONECTANDO'}`}>● {estado === 'COLAPSADO' ? 'Colapsada / congelada' : estado === 'FINALIZADO' ? 'Finalizada' : estado === 'DETENIDA' ? 'Detenida' : estado === 'EN_CURSO' ? 'En curso' : 'Conectando'}</span>
-          {estado === 'EN_CURSO' && snapshot?.paradaComida?.activo && <span className="workspace-lunch" title="Todas las unidades se detienen en el almuerzo (14:00–15:00) y la cena (19:00–20:00)">❚❚ {snapshot.paradaComida.nombre} de la flota hasta las {horaDe(snapshot.paradaComida.fin)}</span>}
+          {estado === 'EN_CURSO' && almorzando > 0 && <span className="workspace-lunch" title="Cada unidad almuerza 1 h por turno (fuera de la primera y la última hora): cuando queda libre en el almacén o, si está ocupada, a su hora límite (distinta para cada unidad)">❚❚ {almorzando} {almorzando === 1 ? 'unidad almorzando' : 'unidades almorzando'}</span>}
+          {estado === 'EN_CURSO' && desviadas > 0 && <span className="workspace-diversion" title="Replanificación por urgencia: dejaron su ruta (su carga podía esperar) y vuelven a un almacén para salir con pedidos urgentes que de otro modo llegarían tarde">↺ {desviadas} {desviadas === 1 ? 'unidad desviada' : 'unidades desviadas'} por urgencia</span>}
         </div>
         <Ocupacion snapshot={snapshot} />
         {detener}

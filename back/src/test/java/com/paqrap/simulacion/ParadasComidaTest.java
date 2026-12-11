@@ -2,6 +2,7 @@ package com.paqrap.simulacion;
 
 import com.paqrap.config.ScenarioDefaults;
 import com.paqrap.ingesta.OrderRecordParser;
+import com.paqrap.model.HorarioComidas;
 import com.paqrap.model.Location;
 import com.paqrap.model.Order;
 import com.paqrap.planificador.AlgorithmSelector;
@@ -18,14 +19,13 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Paradas de comida: todos los días, almuerzo de 14:00 a 15:00 (turno 07–15) y cena de 19:00 a 20:00 (turno 15–23).
- * Todas las unidades se detienen (no avanzan, no descargan y no salen del almacén) y retoman su ruta al terminar.
- * Las ETA y el planificador cuentan con esas horas. El oráculo es independiente de la implementación: solo usa las ventanas.
+ * Almuerzo por unidad: no hay un horario común. En cada turno (07–15, 15–23, 23–07) cada unidad se detiene una hora,
+ * en cualquier momento salvo la primera y la última hora del turno. Si está libre en el almacén desde su hora
+ * preferida (escalonada por unidad), almuerza ahí; si está ocupada, a la última hora permitida, donde esté. Durante su
+ * almuerzo no avanza, no descarga y no sale del almacén; las ETA y el planificador lo descuentan.
  */
 class ParadasComidaTest {
 
-    /** Ventanas [inicio, fin) en horas del día: almuerzo y cena. */
-    private static final double[][] PARADAS = {{14.0, 15.0}, {19.0, 20.0}};
     /** Paso de un tick a 160x con un tick por segundo: 2,67 minutos simulados. */
     private static final double DT_5D = 160.0 / 3600.0;
     private static final double EPS = 1e-6;
@@ -35,312 +35,181 @@ class ParadasComidaTest {
     // ------------------------------------------------------------------------------------------
 
     @Test
-    void enLa5DNingunaUnidadSeMueveNiEntregaEnAlmuerzoNiCena() throws IOException {
-        SimulationEngine motor = motor(ScenarioDefaults.FLOTA, "ALNS", pedidos("ventas.txt"), bloqueos("bloqueo.txt"));
-        Map<String, Integer> activasAlIniciar = new TreeMap<>();
-        Map<String, Integer> reanudaron = new TreeMap<>();
-        int ticksEnParada = 0;
+    void enLa5DCadaUnidadAlmuerzaUnaHoraPorTurnoDentroDeLoPermitidoYDetenida() throws IOException {
+        SimulationEngine motor = motor(ScenarioDefaults.FLOTA, "ALNS", 0, pedidos("ventas.txt"), bloqueos("bloqueo.txt"));
+        Map<String, Double> minutosPorTurno = new TreeMap<>(); // "TA01@turno" -> horas almorzando
+        int maxSimultaneas = 0, ticksVerificados = 0;
+        Set<String> almorzaronEnRuta = new TreeSet<>();
         for (int i = 0; i < 10_000 && motor.enCurso(); i++) {
             double t0 = motor.getAhora();
             Map<String, double[]> antes = estadoUnidades(motor);
-            Map<String, String> estadosAntes = estados(motor);
-            double kmAntes = motor.distanciaTotal;
-            int entregadosAntes = motor.entregados;
-
             motor.tick(DT_5D);
             double t1 = motor.getAhora();
-            int dia = (int) Math.floor(t1 / 24);
-
-            for (double[] w : PARADAS) {
-                String clave = "d" + (dia + 1) + "@" + (int) w[0];
-                if (cruza(t0, t1, dia * 24 + w[0])) {
-                    int activas = (int) motor.vehiculos.stream().filter(v -> v.estado != VehiculoSim.Estado.LIBRE
-                            && v.estado != VehiculoSim.Estado.AVERIADO).count();
-                    activasAlIniciar.put(clave, activas);
-                }
-                if (cruza(t0, t1, dia * 24 + w[1] + 0.25)) {
-                    // Un cuarto de hora después de la parada, alguna unidad ya está en movimiento.
-                    reanudaron.put(clave, motor.vehiculos.stream().anyMatch(v -> v.estado == VehiculoSim.Estado.EN_RUTA
-                            || v.estado == VehiculoSim.Estado.REGRESANDO) ? 1 : 0);
-                }
-            }
-            if (ventana(t0) >= 0 && ventana(t0) == ventana(t1)) {
-                ticksEnParada++;
-                String hora = SimTime.formato(t1);
-                for (VehiculoSim v : motor.vehiculos) {
+            int simultaneas = 0;
+            for (VehiculoSim v : motor.vehiculos) {
+                if (!motor.enParada(v)) continue;
+                simultaneas++;
+                int turno = HorarioComidas.turno(t1);
+                double ini = HorarioComidas.inicioTurno(turno);
+                assertTrue(t1 >= ini + 1 - EPS && t1 <= ini + 7 + EPS,
+                        v.id + " almuerza fuera de lo permitido (" + SimTime.formato(t1) + ")");
+                minutosPorTurno.merge(v.id + "@" + turno, t1 - t0, Double::sum);
+                if (v.estado == VehiculoSim.Estado.EN_RUTA || v.estado == VehiculoSim.Estado.ATENDIENDO) almorzaronEnRuta.add(v.id);
+                HorarioComidas.Ventana w0 = v.comidas.enCurso(t0);
+                if (w0 != null && t1 < w0.fin() - EPS) {
+                    ticksVerificados++;
                     assertArrayEquals(antes.get(v.id), new double[]{v.x, v.y, v.kmRecorridos}, EPS,
-                            v.id + " se movió durante una parada de comida (" + hora + ")");
-                    assertEquals(estadosAntes.get(v.id), v.estado.name(), v.id + " cambió de estado durante una parada de comida (" + hora + ")");
+                            v.id + " se movió durante su almuerzo (" + SimTime.formato(t1) + ")");
                 }
-                assertEquals(kmAntes, motor.distanciaTotal, EPS, "La flota sumó km durante una parada de comida (" + hora + ")");
-                assertEquals(entregadosAntes, motor.entregados, "Se completó una entrega durante una parada de comida (" + hora + ")");
             }
+            maxSimultaneas = Math.max(maxSimultaneas, simultaneas);
         }
-        System.out.println("[COMIDAS 5D] unidades activas detenidas al iniciar cada parada: " + activasAlIniciar
-                + " | en movimiento 15 min después (1 = sí): " + reanudaron
-                + " | ticks verificados dentro de paradas: " + ticksEnParada + " | entregados=" + motor.entregados
-                + "/" + motor.pedidos.size() + " tarde=" + motor.entregadosTarde + " estado=" + motor.estado);
+        System.out.println("[ALMUERZO 5D] máx. unidades almorzando a la vez: " + maxSimultaneas + "/" + motor.vehiculos.size()
+                + " | almorzaron en ruta: " + almorzaronEnRuta.size() + " | ticks verificados: " + ticksVerificados
+                + " | entregados=" + motor.entregados + "/" + motor.pedidos.size() + " tarde=" + motor.entregadosTarde);
 
         assertEquals(SimulationEngine.FINALIZADO, motor.estado);
-        assertEquals(10, activasAlIniciar.size(), "Almuerzo y cena deben verificarse los 5 días");
-        assertTrue(ticksEnParada >= 10 * 20, "Cada parada dura 1 h (~22 ticks a 160x)");
-        assertTrue(activasAlIniciar.entrySet().stream().anyMatch(e -> e.getKey().endsWith("@14") && e.getValue() > 0),
-                "Alguna unidad debía estar en ruta a las 14:00");
-        assertTrue(activasAlIniciar.entrySet().stream().anyMatch(e -> e.getKey().endsWith("@19") && e.getValue() > 0),
-                "Alguna unidad debía estar en ruta a las 19:00");
+        for (Map.Entry<String, Double> e : minutosPorTurno.entrySet()) {
+            assertTrue(e.getValue() <= 1.0 + DT_5D + EPS, "más de una hora de almuerzo en " + e.getKey() + ": " + e.getValue());
+        }
+        // Los 14 turnos completos de la corrida (de 07:00 del día 1 a 23:00 del día 5): una hora cada unidad.
+        for (VehiculoSim v : motor.vehiculos) {
+            for (int turno = 0; turno < 14; turno++) {
+                double h = minutosPorTurno.getOrDefault(v.id + "@" + turno, 0.0);
+                assertEquals(1.0, h, DT_5D + EPS, v.id + " no almorzó 1 h en el turno " + turno);
+            }
+        }
+        assertTrue(maxSimultaneas < motor.vehiculos.size(), "no hay un almuerzo común: nunca almuerza toda la flota a la vez");
+        assertTrue(ticksVerificados > 1000);
 
         for (PedidoSim p : motor.pedidos.values()) {
-            if (p.llegadaHoras >= 0) {
-                assertFalse(estrictamenteDentroDeParada(p.llegadaHoras),
-                        p.id + " llegó al cliente en plena parada de comida: " + SimTime.formato(p.llegadaHoras));
-            }
+            if (p.estado != PedidoSim.Estado.ENTREGADO) continue;
+            VehiculoSim v = motor.buscarVehiculo(p.vehiculoId);
+            assertEquals(1.0, v.comidas.horasDeTrabajo(p.llegadaHoras, p.entregadoHoras), 1e-6,
+                    p.id + ": la descarga dura 1 h sin contar el almuerzo de " + v.id);
             if (p.despachoHoras >= 0) {
-                assertTrue(ventana(p.despachoHoras) < 0,
-                        p.id + " salió del almacén en plena parada de comida: " + SimTime.formato(p.despachoHoras));
-            }
-            if (p.estado == PedidoSim.Estado.ENTREGADO) {
-                assertEquals(1.0, horasFueraDeParadas(p.llegadaHoras, p.entregadoHoras), EPS,
-                        p.id + ": la descarga dura 1 h sin contar las paradas (llegó " + SimTime.formato(p.llegadaHoras)
-                                + ", terminó " + SimTime.formato(p.entregadoHoras) + ")");
+                assertNull(v.comidas.enCurso(p.despachoHoras),
+                        p.id + " salió del almacén en pleno almuerzo de " + v.id + ": " + SimTime.formato(p.despachoHoras));
             }
         }
     }
 
     // ------------------------------------------------------------------------------------------
-    // Casos controlados: 1 auto (40 km/h) en el Almacén Central (27,14) y algoritmo goloso
+    // Casos controlados (Almacén Central en (27,14), algoritmo goloso)
     // ------------------------------------------------------------------------------------------
 
     @Test
-    void unidadEnRutaSeDetieneALas14YRetomaALas15CadaDia() {
-        for (int dia = 0; dia < 3; dia++) {
-            double base = dia * 24;
-            // Sale a las 13:30 hacia un cliente a 30 km (0,75 h): sin almuerzo llegaría a las 14:15.
-            SimulationEngine motor = motorUnAuto(List.of(pedido("P1", 57, 14, base + 13.5, 12)));
-            motor.tick(base + 13.5);
-            motor.tick(0); // aplica el plan: sale del almacén
-            VehiculoSim auto = motor.vehiculos.get(0);
-            PedidoSim p = motor.pedidos.get("P1");
-            assertEquals(VehiculoSim.Estado.EN_RUTA, auto.estado);
-            assertEquals(base + 13.5, p.despachoHoras, EPS);
-            assertEquals(base + 15.25, p.etaHoras, EPS, "La ETA suma la hora de almuerzo (día " + (dia + 1) + ")");
-
-            avanzarHasta(motor, base + 14.0);
-            assertEquals(20.0, auto.kmRecorridos, EPS, "Recorre 20 km hasta las 14:00");
-            double x = auto.x, y = auto.y;
-            avanzarHasta(motor, base + 14.99);
-            assertEquals(20.0, auto.kmRecorridos, EPS, "No avanza durante el almuerzo (día " + (dia + 1) + ")");
-            assertEquals(x, auto.x, EPS);
-            assertEquals(y, auto.y, EPS);
-            assertEquals(VehiculoSim.Estado.EN_RUTA, auto.estado, "Conserva su ruta durante el almuerzo");
-            assertEquals(base + 15.25, p.etaHoras, EPS);
-
-            avanzarHasta(motor, base + 15.1);
-            assertEquals(24.0, auto.kmRecorridos, EPS, "Retoma la ruta a las 15:00");
-            avanzarHasta(motor, base + 15.3);
-            assertEquals(base + 15.25, p.llegadaHoras, EPS, "Llega a la hora estimada (día " + (dia + 1) + ")");
+    void lasUnidadesLibresAlmuerzanEscalonadasDesdeSuHoraPreferida() {
+        SimulationEngine motor = motor(Map.of("auto", 3), "GREEDY", 7.5, List.of(), List.of());
+        Map<String, Double> inicio = new TreeMap<>();
+        while (motor.getAhora() < 12.0) {
+            motor.tick(1 / 60.0);
+            for (VehiculoSim v : motor.vehiculos) if (motor.enParada(v)) inicio.putIfAbsent(v.id, motor.getAhora());
+            if (Math.abs(motor.getAhora() - 8.5) < 1 / 120.0) {
+                assertEquals(1, motor.vehiculos.stream().filter(motor::enParada).count(), "a las 08:30 almuerza solo TA01");
+            }
         }
+        assertEquals(8.0, inicio.get("TA01"), 0.02);
+        assertEquals(9.0, inicio.get("TA02"), 0.02);
+        assertEquals(10.0, inicio.get("TA03"), 0.02);
+        for (VehiculoSim v : motor.vehiculos) assertFalse(v.comidas.enParada(13.5), v.id + " ya almorzó: no para a las 13:00");
+    }
+
+    @Test
+    void unidadLibreNoSaleDelAlmacenHastaQueTerminaSuAlmuerzo() {
+        // TA01 almuerza en el almacén desde las 08:00. Un pedido de las 08:20 se le planifica y sale a las 09:00.
+        SimulationEngine motor = motor(Map.of("auto", 1), "GREEDY", 7.5, List.of(pedido("P1", 47, 14, 8 + 20 / 60.0, 12)), List.of());
+        avanzarHasta(motor, 8 + 21 / 60.0);
+        VehiculoSim auto = motor.vehiculos.get(0);
+        PedidoSim p = motor.pedidos.get("P1");
+        assertTrue(motor.enParada(auto));
+        double fin = auto.comidas.enCurso(motor.getAhora()).fin();
+        assertEquals(9.0, fin, 0.02);
+        assertEquals("TA01", p.vehiculoId, "el pedido se planifica durante el almuerzo");
+        assertEquals(fin + 0.5, p.etaHoras, EPS, "ETA = salida al terminar el almuerzo + 30 min de viaje");
+        avanzarHasta(motor, fin - 0.01);
+        assertEquals(0.0, auto.kmRecorridos, EPS);
+        assertTrue(p.despachoHoras < 0, "no sale durante su almuerzo");
+        avanzarHasta(motor, fin + 0.6);
+        assertEquals(fin, p.despachoHoras, EPS, "sale apenas termina el almuerzo");
+        assertEquals(fin + 0.5, p.llegadaHoras, EPS);
+    }
+
+    @Test
+    void unidadOcupadaTodoElTurnoAlmuerzaEnRutaALaUltimaHoraPermitida() {
+        // 07:00: una bicicleta (12 km/h) sale hacia (70,44), a 73 km: sin almuerzo llegaría a las 13:05. Nunca está libre,
+        // así que almuerza a la última hora permitida del turno (13:00–14:00) donde esté y llega a las 14:05.
+        SimulationEngine motor = motor(Map.of("bicicleta", 1), "GREEDY", 7.0, List.of(pedido("P1", 70, 44, 7.0, 24)), List.of());
+        motor.tick(0);
+        VehiculoSim bici = motor.vehiculos.get(0);
+        PedidoSim p = motor.pedidos.get("P1");
+        assertEquals(VehiculoSim.Estado.EN_RUTA, bici.estado);
+        assertEquals(7.0, p.despachoHoras, EPS);
+        assertEquals(14 + 5 / 60.0, p.etaHoras, EPS, "la ETA cuenta su almuerzo");
+
+        avanzarHasta(motor, 13.0);
+        assertEquals(72.0, bici.kmRecorridos, EPS, "72 km hasta las 13:00");
+        double x = bici.x, y = bici.y;
+        avanzarHasta(motor, 13.99);
+        assertTrue(motor.enParada(bici));
+        assertEquals(72.0, bici.kmRecorridos, EPS, "no avanza durante su almuerzo");
+        assertEquals(x, bici.x, EPS);
+        assertEquals(y, bici.y, EPS);
+        assertEquals(VehiculoSim.Estado.EN_RUTA, bici.estado, "conserva su ruta");
+        avanzarHasta(motor, 14.2);
+        assertEquals(14 + 5 / 60.0, p.llegadaHoras, EPS, "llega a la hora estimada");
     }
 
     @Test
     void entregaEnCursoSePausaDuranteElAlmuerzo() {
-        // Sale a las 13:00 hacia un cliente a 20 km: llega 13:30 y la descarga (1 h) queda partida por el almuerzo.
-        SimulationEngine motor = motorUnAuto(List.of(pedido("P1", 47, 14, 13.0, 12)));
-        motor.tick(13.0);
+        // 07:00: bicicleta a (70,37), 66 km: llega 12:30; la descarga (1 h) queda partida por su almuerzo de 13:00.
+        SimulationEngine motor = motor(Map.of("bicicleta", 1), "GREEDY", 7.0, List.of(pedido("P1", 70, 37, 7.0, 24)), List.of());
         motor.tick(0);
-        VehiculoSim auto = motor.vehiculos.get(0);
+        VehiculoSim bici = motor.vehiculos.get(0);
         PedidoSim p = motor.pedidos.get("P1");
-
-        avanzarHasta(motor, 13.6);
-        assertEquals(VehiculoSim.Estado.ATENDIENDO, auto.estado);
-        assertEquals(13.5, p.llegadaHoras, EPS);
-        avanzarHasta(motor, 15.4);
-        assertEquals(VehiculoSim.Estado.ATENDIENDO, auto.estado, "A las 15:24 aún le faltan 6 minutos de descarga");
-        assertNotEquals(PedidoSim.Estado.ENTREGADO, p.estado);
-        avanzarHasta(motor, 15.6);
+        avanzarHasta(motor, 12.6);
+        assertEquals(VehiculoSim.Estado.ATENDIENDO, bici.estado);
+        assertEquals(12.5, p.llegadaHoras, EPS);
+        avanzarHasta(motor, 14.4);
+        assertNotEquals(PedidoSim.Estado.ENTREGADO, p.estado, "a las 14:24 aún le faltan 6 minutos de descarga");
+        avanzarHasta(motor, 14.6);
         assertEquals(PedidoSim.Estado.ENTREGADO, p.estado);
-        assertEquals(15.5, p.entregadoHoras, EPS, "30 min antes del almuerzo + 30 min después");
+        assertEquals(14.5, p.entregadoHoras, EPS, "30 min antes del almuerzo + 30 min después");
     }
 
     @Test
-    void unidadLibreNoSaleDelAlmacenHastaQueTerminaElAlmuerzo() {
-        // Pedido registrado a las 14:20: se planifica, pero la unidad sale recién a las 15:00.
-        SimulationEngine motor = motorUnAuto(List.of(pedido("P1", 47, 14, 14 + 20 / 60.0, 12)));
-        motor.tick(14 + 20 / 60.0);
-        motor.tick(0);
-        VehiculoSim auto = motor.vehiculos.get(0);
-        PedidoSim p = motor.pedidos.get("P1");
-        assertEquals("TA01", p.vehiculoId, "El pedido se planifica durante el almuerzo");
-        assertEquals(15.5, p.etaHoras, EPS, "ETA = salida a las 15:00 + 30 min de viaje");
-
-        avanzarHasta(motor, 14.99);
-        assertEquals(27.0, auto.x, EPS);
-        assertEquals(14.0, auto.y, EPS);
-        assertEquals(0.0, auto.kmRecorridos, EPS);
-        assertTrue(p.despachoHoras < 0, "No debe salir del almacén durante el almuerzo");
-
-        avanzarHasta(motor, 15.6);
-        assertEquals(15.0, p.despachoHoras, EPS, "Sale exactamente al terminar el almuerzo");
-        assertEquals(15.5, p.llegadaHoras, EPS);
-    }
-
-    @Test
-    void unidadEnRutaSeDetieneALas19YRetomaALas20() {
-        // Sale a las 18:30 hacia un cliente a 30 km (0,75 h): sin cena llegaría a las 19:15.
-        SimulationEngine motor = motorUnAuto(List.of(pedido("P1", 57, 14, 18.5, 12)));
-        motor.tick(18.5);
-        motor.tick(0);
-        VehiculoSim auto = motor.vehiculos.get(0);
-        PedidoSim p = motor.pedidos.get("P1");
-        assertEquals(VehiculoSim.Estado.EN_RUTA, auto.estado);
-        assertEquals(20.25, p.etaHoras, EPS, "La ETA suma la hora de cena");
-
-        avanzarHasta(motor, 19.0);
-        assertEquals(20.0, auto.kmRecorridos, EPS, "Recorre 20 km hasta las 19:00");
-        double x = auto.x, y = auto.y;
-        avanzarHasta(motor, 19.99);
-        assertEquals(20.0, auto.kmRecorridos, EPS, "No avanza durante la cena");
-        assertEquals(x, auto.x, EPS);
-        assertEquals(y, auto.y, EPS);
-        assertEquals(VehiculoSim.Estado.EN_RUTA, auto.estado, "Conserva su ruta durante la cena");
-
-        avanzarHasta(motor, 20.1);
-        assertEquals(24.0, auto.kmRecorridos, EPS, "Retoma la ruta a las 20:00");
-        avanzarHasta(motor, 20.3);
-        assertEquals(20.25, p.llegadaHoras, EPS, "Llega a la hora estimada");
-    }
-
-    @Test
-    void entregaEnCursoSePausaDuranteLaCena() {
-        // Sale a las 18:00 hacia un cliente a 20 km: llega 18:30 y la descarga (1 h) queda partida por la cena.
-        SimulationEngine motor = motorUnAuto(List.of(pedido("P1", 47, 14, 18.0, 12)));
-        motor.tick(18.0);
-        motor.tick(0);
-        VehiculoSim auto = motor.vehiculos.get(0);
-        PedidoSim p = motor.pedidos.get("P1");
-
-        avanzarHasta(motor, 18.6);
-        assertEquals(VehiculoSim.Estado.ATENDIENDO, auto.estado);
-        assertEquals(18.5, p.llegadaHoras, EPS);
-        avanzarHasta(motor, 20.4);
-        assertEquals(VehiculoSim.Estado.ATENDIENDO, auto.estado, "A las 20:24 aún le faltan 6 minutos de descarga");
-        avanzarHasta(motor, 20.6);
-        assertEquals(PedidoSim.Estado.ENTREGADO, p.estado);
-        assertEquals(20.5, p.entregadoHoras, EPS, "30 min antes de la cena + 30 min después");
-    }
-
-    @Test
-    void unidadLibreNoSaleDelAlmacenHastaQueTerminaLaCena() {
-        // Pedido registrado a las 19:20: se planifica, pero la unidad sale recién a las 20:00.
-        SimulationEngine motor = motorUnAuto(List.of(pedido("P1", 47, 14, 19 + 20 / 60.0, 12)));
-        motor.tick(19 + 20 / 60.0);
-        motor.tick(0);
-        VehiculoSim auto = motor.vehiculos.get(0);
-        PedidoSim p = motor.pedidos.get("P1");
-        assertEquals("TA01", p.vehiculoId, "El pedido se planifica durante la cena");
-        assertEquals(20.5, p.etaHoras, EPS, "ETA = salida a las 20:00 + 30 min de viaje");
-
-        avanzarHasta(motor, 19.99);
-        assertEquals(0.0, auto.kmRecorridos, EPS);
-        assertTrue(p.despachoHoras < 0, "No debe salir del almacén durante la cena");
-
-        avanzarHasta(motor, 20.6);
-        assertEquals(20.0, p.despachoHoras, EPS, "Sale exactamente al terminar la cena");
-        assertEquals(20.5, p.llegadaHoras, EPS);
-    }
-
-    @Test
-    void elSnapshotIndicaLaParadaDeComida() {
-        SimulationEngine motor = motorUnAuto(List.of(pedido("P1", 57, 14, 13.5, 12)));
+    void elSnapshotIndicaElAlmuerzoDeCadaUnidad() {
+        SimulationEngine motor = motor(Map.of("bicicleta", 1), "GREEDY", 7.0, List.of(pedido("P1", 70, 44, 7.0, 24)), List.of());
         Corrida corrida = new Corrida("run-test", ScenarioConfig.SIM_5D, motor, new SimulationClock(160));
-        motor.tick(13.5);
         motor.tick(0);
+        avanzarHasta(motor, 12.0);
 
         Map<String, Object> antes = SnapshotMapper.map(corrida);
-        Map<?, ?> parada = (Map<?, ?>) antes.get("paradaComida");
-        assertNotNull(parada, "El snapshot debe traer el bloque 'paradaComida'");
-        assertEquals("ALMUERZO", parada.get("tipo"));
-        assertEquals("Almuerzo", parada.get("nombre"));
-        assertEquals(false, parada.get("activo"));
-        assertEquals("01d14h00m", parada.get("inicio"));
-        assertEquals("01d15h00m", parada.get("fin"));
-        assertEquals(60, parada.get("duracionMin"));
-        assertEquals(false, vehiculo(antes, "TA01").get("enParada"));
+        assertNull(antes.get("paradaComida"), "ya no hay una parada común a toda la flota");
+        Map<?, ?> almuerzo = (Map<?, ?>) vehiculo(antes, "TB01").get("almuerzo");
+        assertEquals("PENDIENTE", almuerzo.get("estado"));
+        assertEquals("01d13h00m", almuerzo.get("inicio"), "a más tardar a las 13:00");
+        assertEquals("01d14h00m", almuerzo.get("fin"));
+        assertEquals(false, vehiculo(antes, "TB01").get("enParada"));
 
-        avanzarHasta(motor, 14.5);
+        avanzarHasta(motor, 13.5);
         Map<String, Object> durante = SnapshotMapper.map(corrida);
-        parada = (Map<?, ?>) durante.get("paradaComida");
-        assertEquals(true, parada.get("activo"));
-        assertEquals("01d15h00m", parada.get("fin"));
-        assertEquals("2026-01-01T15:00:00", parada.get("finIso"));
-        assertEquals(true, vehiculo(durante, "TA01").get("enParada"));
-        assertEquals("EN_RUTA", vehiculo(durante, "TA01").get("estado"), "El estado de la ruta se conserva");
+        assertEquals("ALMORZANDO", ((Map<?, ?>) vehiculo(durante, "TB01").get("almuerzo")).get("estado"));
+        assertEquals(true, vehiculo(durante, "TB01").get("enParada"));
+        assertEquals("EN_RUTA", vehiculo(durante, "TB01").get("estado"), "el estado de la ruta se conserva");
         assertEquals(1, ((Map<?, ?>) durante.get("metricas")).get("vehiculosEnParada"));
 
-        avanzarHasta(motor, 15.1);
+        avanzarHasta(motor, 14.5);
         Map<String, Object> despues = SnapshotMapper.map(corrida);
-        parada = (Map<?, ?>) despues.get("paradaComida");
-        assertEquals(false, parada.get("activo"));
-        assertEquals("CENA", parada.get("tipo"), "Después del almuerzo se informa la cena");
-        assertEquals("Cena", parada.get("nombre"));
-        assertEquals("01d19h00m", parada.get("inicio"));
-        assertEquals(false, vehiculo(despues, "TA01").get("enParada"));
-
-        avanzarHasta(motor, 19.5);
-        Map<String, Object> cena = SnapshotMapper.map(corrida);
-        parada = (Map<?, ?>) cena.get("paradaComida");
-        assertEquals(true, parada.get("activo"));
-        assertEquals("CENA", parada.get("tipo"));
-        assertEquals("01d20h00m", parada.get("fin"));
-        assertEquals(true, vehiculo(cena, "TA01").get("enParada"));
-
-        avanzarHasta(motor, 20.1);
-        parada = (Map<?, ?>) SnapshotMapper.map(corrida).get("paradaComida");
-        assertEquals(false, parada.get("activo"));
-        assertEquals("02d14h00m", parada.get("inicio"), "Después de la cena se informa el almuerzo del día siguiente");
+        assertEquals("TOMADO", ((Map<?, ?>) vehiculo(despues, "TB01").get("almuerzo")).get("estado"));
+        assertEquals(false, vehiculo(despues, "TB01").get("enParada"));
     }
 
     // ------------------------------------------------------------------------------------------
 
-    /** Índice de la parada (0 almuerzo, 1 cena) del día en que cae {@code t}, o -1 si está fuera de ellas. */
-    private static int ventana(double t) {
-        double h = t - Math.floor(t / 24) * 24;
-        for (int i = 0; i < PARADAS.length; i++) {
-            if (h >= PARADAS[i][0] - 1e-9 && h < PARADAS[i][1] - 1e-9) return (int) Math.floor(t / 24) * 10 + i;
-        }
-        return -1;
-    }
-
-    private static boolean estrictamenteDentroDeParada(double t) {
-        double h = t - Math.floor(t / 24) * 24;
-        for (double[] w : PARADAS) if (h > w[0] + 1e-6 && h < w[1] - 1e-6) return true;
-        return false;
-    }
-
-    private static boolean cruza(double t0, double t1, double instante) {
-        return t0 < instante && t1 >= instante;
-    }
-
-    /** Horas de [a, b] que no caen en ninguna parada de comida (14:00–15:00 y 19:00–20:00 de cada día). */
-    private static double horasFueraDeParadas(double a, double b) {
-        double total = b - a;
-        for (int d = (int) Math.floor(a / 24) - 1; d <= (int) Math.floor(b / 24) + 1; d++) {
-            for (double[] w : PARADAS) {
-                double ini = d * 24 + w[0], fin = d * 24 + w[1];
-                total -= Math.max(0, Math.min(b, fin) - Math.max(a, ini));
-            }
-        }
-        return total;
-    }
-
     private static Map<String, double[]> estadoUnidades(SimulationEngine m) {
         Map<String, double[]> r = new HashMap<>();
         for (VehiculoSim v : m.vehiculos) r.put(v.id, new double[]{v.x, v.y, v.kmRecorridos});
-        return r;
-    }
-
-    private static Map<String, String> estados(SimulationEngine m) {
-        Map<String, String> r = new HashMap<>();
-        for (VehiculoSim v : m.vehiculos) r.put(v.id, v.estado.name());
         return r;
     }
 
@@ -361,15 +230,10 @@ class ParadasComidaTest {
         return new Order(id, new Location("c-" + id, "c-" + id, x, y, Location.LocationType.CUSTOMER), 1, registro, horizonte);
     }
 
-    private static SimulationEngine motorUnAuto(List<Order> pedidos) {
-        return motor(Map.of("auto", 1), "GREEDY", pedidos, List.of());
-    }
-
-    private static SimulationEngine motor(Map<String, Integer> flota, String algoritmo, List<Order> pedidos, List<BloqueoSim> bloqueos) {
+    private static SimulationEngine motor(Map<String, Integer> flota, String algoritmo, double inicio, List<Order> pedidos, List<BloqueoSim> bloqueos) {
         ScenarioConfig config = new ScenarioConfig(ScenarioConfig.SIM_5D, 160, 5, 400, 250, 60, 60, 30);
-        SimulationEngine motor = new SimulationEngine(config, AlgorithmSelector.seleccionar(algoritmo, 250), new EjecutorDirecto(),
-                LocalDate.of(2026, 1, 1).atStartOfDay(), 0, flota, pedidos, bloqueos);
-        return motor;
+        return new SimulationEngine(config, AlgorithmSelector.seleccionar(algoritmo, 250), new EjecutorDirecto(),
+                LocalDate.of(2026, 1, 1).atStartOfDay(), inicio, flota, pedidos, bloqueos);
     }
 
     private static List<Order> pedidos(String archivo) throws IOException {

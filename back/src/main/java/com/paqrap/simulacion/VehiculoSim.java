@@ -1,5 +1,6 @@
 package com.paqrap.simulacion;
 
+import com.paqrap.model.HorarioComidas;
 import com.paqrap.model.VehicleType;
 
 import java.util.ArrayDeque;
@@ -45,9 +46,27 @@ final class VehiculoSim {
     RescateSim rescate;
     /** Mantenimiento preventivo en curso (incluye el regreso forzado al central); null si no tiene. */
     MantenimientoSim mantenimiento;
+    /** Hora de almuerzo de la unidad en cada turno (1 h, fuera de la primera y la última hora del turno). */
+    final HorarioComidas comidas;
+    /** Dada de baja con la operación en marcha: termina lo que lleva y se retira al quedar libre (no recibe rutas). */
+    boolean deBaja;
+    /** Desvío por urgencia en curso (dejó su ruta y vuelve a un almacén por pedidos urgentes); null si no. */
+    Desvio desvio;
+
+    /**
+     * Desvío por urgencia: la unidad interrumpió su ruta (su carga tenía holgura) para volver al almacén {@code almacenId}
+     * y salir desde ahí con pedidos urgentes que de otro modo llegarían tarde.
+     */
+    record Desvio(String almacenId, double desdeHoras, int lotesDevueltos, String urgenteId, double plazoUrgente) {
+    }
 
     VehiculoSim(String id, VehicleType tipo, AlmacenSim almacen) {
+        this(id, tipo, almacen, HorarioComidas.porDefecto());
+    }
+
+    VehiculoSim(String id, VehicleType tipo, AlmacenSim almacen, HorarioComidas comidas) {
         this.id = id;
+        this.comidas = comidas;
         this.tipo = tipo;
         this.almacen = almacen;
         this.x = almacen.x;

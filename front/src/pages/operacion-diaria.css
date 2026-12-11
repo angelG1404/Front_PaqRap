@@ -52,3 +52,4 @@
   .daily-page .collapse-panel { bottom: auto; }
   .daily-page .panel-collapsed .collapse-panel { bottom: auto; }
 }
+.bulk-orders { margin-top: 17px; }.bulk-orders code { font: 9px Consolas, monospace; background: #fff; padding: 0 2px; border-radius: 2px; }.bulk-orders-file input { width: 100%; margin: 0 0 10px; font-size: 10px; }

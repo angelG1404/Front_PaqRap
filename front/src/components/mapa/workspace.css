@@ -172,3 +172,4 @@ body.mapa-pantalla-completa .workspace { margin-left: 0; }
 .unit-maintenance { margin: 6px 0 0; padding: 6px 8px; border-left: 3px solid #7c3aed; border-radius: 4px; background: #f5f3ff; color: #5b21b6; font-size: 11px; line-height: 1.5; }
 .unit-maintenance.next { border-left-color: #c4b5fd; background: #faf5ff; color: #6d28d9; }
 
+.workspace-scenario .workspace-diversion, .header-compact .workspace-diversion { color: #9a3412; background: #ffedd5; border-radius: 10px; padding: 1px 8px; font-weight: 600; align-self: flex-start; }

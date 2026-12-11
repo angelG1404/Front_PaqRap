@@ -188,6 +188,66 @@ public class EscenarioController {
         return ResponseEntity.ok(new ArchivoSubidoDto(runId, agregados, errores));
     }
 
+    /** Unidades por tipo de la flota vigente de la corrida. */
+    @GetMapping("/{runId}/flota")
+    public ResponseEntity<?> getFlota(@PathVariable String runId) {
+        Corrida c = scenarioRunner.getByRunId(runId);
+        if (c == null) return error(HttpStatus.NOT_FOUND, "NOT_FOUND", "Corrida no encontrada");
+        return ResponseEntity.ok(c.getMotor().flotaActual());
+    }
+
+    /**
+     * Operación diaria: cambia en vivo la cantidad de unidades por tipo ({@code {auto, moto, bicicleta}}, parcial). Las
+     * nuevas aparecen en el almacén central; las que sobran se retiran al quedar libres.
+     */
+    @PutMapping("/{runId}/flota")
+    public ResponseEntity<?> ajustarFlota(@PathVariable String runId, @RequestBody Map<String, Integer> flota) {
+        Corrida c = scenarioRunner.getByRunId(runId);
+        if (c == null) return error(HttpStatus.NOT_FOUND, "NOT_FOUND", "Corrida no encontrada");
+        if (!"DIARIO".equals(c.getEscenario())) return error(HttpStatus.CONFLICT, "CONFLICT", "La flota solo se cambia en vivo en la operación diaria.");
+        if (!c.getMotor().enCurso()) return error(HttpStatus.CONFLICT, "CONFLICT", "La operación diaria no está en curso.");
+        try {
+            return ResponseEntity.ok(c.getMotor().ajustarFlota(flota));
+        } catch (IllegalArgumentException e) {
+            return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", e.getMessage());
+        }
+    }
+
+    /**
+     * Carga un archivo de pedidos en la operación diaria, con el mismo formato que los archivos de ventas
+     * ({@code ##d##h##m:posX,posY,cIdCliente,qq,hl}). El día es un día del mes del nombre {@code ventasAAAAMM} o, si el
+     * nombre no lo indica, del mes en curso. Los registros cuyo momento ya pasó entran ahora (su plazo corre desde
+     * ahora); los futuros quedan programados para su hora. También se acepta la línea sin la hora
+     * ({@code posX,posY,cIdCliente,qq,hl}): el pedido entra en este momento.
+     */
+    @PostMapping("/{runId}/pedidos")
+    public ResponseEntity<?> cargarPedidos(@PathVariable String runId, @RequestParam("file") MultipartFile file) {
+        Corrida c = scenarioRunner.getByRunId(runId);
+        if (c == null) return error(HttpStatus.NOT_FOUND, "NOT_FOUND", "Corrida no encontrada");
+        if (!"DIARIO".equals(c.getEscenario())) return error(HttpStatus.CONFLICT, "CONFLICT", "La carga de pedidos en vivo es solo para la operación diaria.");
+        if (!c.getMotor().enCurso()) return error(HttpStatus.CONFLICT, "CONFLICT", "La operación diaria no está en curso.");
+        java.time.YearMonth mesNombre = com.paqrap.ingesta.ArchivoVentas.mesDelNombre(file.getOriginalFilename());
+        java.time.YearMonth mes = mesNombre != null ? mesNombre : c.getMotor().mesActual();
+        List<Order> pedidos = new ArrayList<>();
+        List<ArchivoSubidoDto.ErrorItem> errores = new ArrayList<>();
+        ArchivoController.leerLineas(file, errores, (linea, numero) -> {
+            boolean sinHora = !linea.matches("(?i)^\\d{1,2}d\\d.*");
+            try {
+                Order o = new com.paqrap.ingesta.OrderRecordParser(mes).parse(sinHora ? "01d00h00m:" + linea : linea);
+                // Sin hora: entra ya (un momento muy anterior a cualquier corrida se registra en este instante).
+                pedidos.add(sinHora ? new Order(o.getId(), o.getDestination(), o.getQuantity(), -1e9, o.getMaxDeliveryWindowHours()) : o);
+            } catch (Exception e) {
+                errores.add(new ArchivoSubidoDto.ErrorItem(numero, e.getMessage().replaceAll(" en línea \\d+", "")));
+            }
+        });
+        Map<String, Integer> r = pedidos.isEmpty() ? Map.of("registrados", 0, "programados", 0)
+                : c.getMotor().registrarPedidosArchivo(pedidos, mes);
+        Map<String, Object> body = new java.util.LinkedHashMap<>(r);
+        body.put("mes", mes.toString());
+        body.put("errores", errores);
+        return ResponseEntity.ok(body);
+    }
+
     private static ResponseEntity<ErrorDto> error(HttpStatus status, String codigo, String mensaje) {
         return ResponseEntity.status(status).body(new ErrorDto(codigo, mensaje));
     }

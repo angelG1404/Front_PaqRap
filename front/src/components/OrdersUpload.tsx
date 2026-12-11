@@ -72,7 +72,7 @@ export function OrdersUpload() {
 
     <div className="optional-file">
       <input ref={inputMantenimiento} type="file" className="sr-only" tabIndex={-1} aria-label="Archivo de mantenimiento preventivo" onChange={(event) => { void selectMantenimiento(event.target.files?.[0]); event.target.value = '' }} />
-      <div className="optional-file-row"><div><h3>Mantenimiento preventivo <span className="optional">OPCIONAL</span></h3><p>Cada unidad listada queda fuera de servicio 48 h desde las 00:00 de su fecha.</p></div>
+      <div className="optional-file-row"><div><h3>Mantenimiento preventivo <span className="optional">OPCIONAL</span></h3><p>Cada unidad listada queda fuera de servicio todo ese día (de 00:00 a 23:59). Si está en ruta a las 00:00, vuelve al almacén central; el planificador evita asignarle rutas que crucen esa hora.</p></div>
         <button type="button" className="secondary-button" onClick={() => inputMantenimiento.current?.click()}>{archivoMantenimiento ? 'Reemplazar' : 'Seleccionar'}</button></div>
       {infoArchivoMantenimiento && <FileResult info={infoArchivoMantenimiento} unidad="mantenimientos" onRemove={() => setArchivoMantenimiento(null, null)} />}
       <p className="file-hint">Cualquier nombre de archivo · Registro por línea: aaaammdd:TTNN (TT = TA, TM o TB; p. ej. 20260915:TA01)</p>

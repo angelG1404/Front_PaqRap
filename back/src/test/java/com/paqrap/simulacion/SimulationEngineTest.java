@@ -184,7 +184,9 @@ class SimulationEngineTest {
 
     @Test
     void colapsoSeDetieneConElPrimerPedidoFueraDePlazo() throws IOException {
-        SimulationEngine motor = motor(ScenarioConfig.COLAPSO, "ALNS", pedidos("pedidos_colapso.txt"), List.of());
+        // Con la flota del enunciado (37 unidades) este archivo colapsa; con la flota por defecto (144) ya no.
+        SimulationEngine motor = motor(ScenarioConfig.COLAPSO, "ALNS", pedidos("pedidos_colapso.txt"), List.of(),
+                Map.of("auto", 10, "moto", 15, "bicicleta", 12));
         for (int i = 0; i < 20_000 && motor.enCurso(); i++) motor.tick(320.0 / 3600.0);
         imprimir("COLAPSO", motor);
         assertEquals(SimulationEngine.COLAPSADO, motor.estado);
@@ -202,9 +204,13 @@ class SimulationEngineTest {
     // ------------------------------------------------------------------------------------------
 
     private static SimulationEngine motor(String tipo, String algoritmo, List<Order> pedidos, List<BloqueoSim> bloqueos) {
+        return motor(tipo, algoritmo, pedidos, bloqueos, ScenarioDefaults.FLOTA);
+    }
+
+    private static SimulationEngine motor(String tipo, String algoritmo, List<Order> pedidos, List<BloqueoSim> bloqueos, Map<String, Integer> flota) {
         ScenarioConfig config = new ScenarioConfig(tipo, 160, 5, 400, 250, 60, 60, 30);
         return new SimulationEngine(config, AlgorithmSelector.seleccionar(algoritmo, 250), new EjecutorDirecto(),
-                LocalDate.of(2026, 1, 1).atStartOfDay(), 0, ScenarioDefaults.FLOTA, pedidos, bloqueos);
+                LocalDate.of(2026, 1, 1).atStartOfDay(), 0, flota, pedidos, bloqueos);
     }
 
     private static List<Order> pedidos(String archivo) throws IOException {

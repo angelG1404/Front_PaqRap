@@ -14,13 +14,18 @@ public class Vehicle {
     private java.util.Map<VehicleType, Integer> capacities;
     /** Velocidad (km/h) por tipo definida para la corrida; null usa la velocidad base de {@link VehicleType}. */
     private java.util.Map<VehicleType, Double> speeds;
+    /** Hora de almuerzo de la unidad en cada turno (no hay un horario común a toda la flota). */
+    private HorarioComidas comidas = HorarioComidas.porDefecto();
 
     public Vehicle(String id, VehicleType type, Location startDepot) {
         this.id = id;
         this.type = type;
         this.startDepot = startDepot;
     }
-    
+
+    public HorarioComidas getComidas() { return comidas; }
+    public void setComidas(HorarioComidas comidas) { this.comidas = comidas == null ? HorarioComidas.porDefecto() : comidas; }
+
     //CAMBIO ITERACION 01
     public boolean isAvailable() { return available; }
     public void setAvailable(boolean available) { this.available = available; }

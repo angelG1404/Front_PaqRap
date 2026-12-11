@@ -142,7 +142,7 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
       ctx.fillStyle = 'white'; ctx.fill(); ctx.strokeStyle = cargoColor; ctx.lineWidth = selected ? 3.2 : 2.4; ctx.stroke()
       ctx.beginPath(); ctx.arc(0, 0, 9.5, 0, Math.PI * 2); ctx.fillStyle = cargoColor; ctx.fill()
       const lunch = !!vehicle.enParada && !broken
-      // En almuerzo o cena la unidad está detenida: sin flecha de avance.
+      // En su almuerzo la unidad está detenida: sin flecha de avance.
       const moving = (vehicle.estado === 'EN_RUTA' || vehicle.estado === 'REGRESANDO') && !lunch
       if (heading !== null && moving) {
         // Punta de flecha en el borde del icono, apuntando hacia donde avanza.
@@ -211,7 +211,7 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
         ctx.fillStyle = `${COLORES_CARGA[estadoCarga({ carga: almacen.stock, capacidad })]}55`; ctx.beginPath(); ctx.roundRect(x - 33, y + 40, 66 * ratio, 13, 3); ctx.fill()
         ctx.fillStyle = MAP_THEME.texto; ctx.font = `10px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillText(`${almacen.stock.toLocaleString('es-PE')}/${capacidad.toLocaleString('es-PE')}`, x, y + 50)
       }
-      // Unidades estacionadas: una ficha por tipo en lugar de 37 íconos superpuestos.
+      // Unidades estacionadas: una ficha por tipo en lugar de decenas de íconos superpuestos.
       const counts = TIPOS.map((tipo) => [tipo, parked.filter((p) => p.tipo === tipo).length] as const).filter(([, n]) => n > 0)
       if (counts.length) {
         const width = counts.length * 30 + 6
@@ -248,15 +248,15 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
       const rows: string[] = []
       if (hit.kind === 'vehiculo') {
         const item = hit.item
-        rows.push(`${item.id} · ${NOMBRES_TIPO[item.tipo]}`, `${nombreEstadoVehiculo(item, scene.current.snapshot.paradaComida)} · ${item.carga}/${item.capacidad} paq.`)
-        const parada = scene.current.snapshot.paradaComida
-        if (item.enParada && parada) rows.push(`Detenida por ${parada.nombre.toLowerCase()} hasta las ${horaDe(parada.fin)}`)
+        rows.push(`${item.id} · ${NOMBRES_TIPO[item.tipo]}`, `${nombreEstadoVehiculo(item)} · ${item.carga}/${item.capacidad} paq.`)
+        if (item.enParada && item.almuerzo) rows.push(`Almorzando hasta las ${horaDe(item.almuerzo.fin)}`)
         if (item.averia) rows.push(`Avería tipo ${item.averia.tipo} hasta ${readableSimTime(item.averia.hasta)}`)
         if (item.mantenimiento) rows.push(`Mantenimiento hasta ${readableSimTime(item.mantenimiento.hasta)}`)
         if (item.rescatadaPor?.length) rows.push(...item.rescatadaPor.map((r) => r.rescatadorId ? `Rescate: ${r.rescatadorId} va por ${r.cantidad} paq.` : `Rescate: esperando unidad para ${r.cantidad} paq.`))
         if (item.rescate) rows.push(`Rescate → ${item.rescate.vehiculoAveriadoId} (${item.rescate.x}, ${item.rescate.y}) · ${item.rescate.cantidad} paq.`)
         else if (!item.averia && !item.mantenimiento && item.proximaParada) rows.push(`→ ${item.proximaParada.pedidoId} · ETA ${item.proximaParada.eta ? readableSimTime(item.proximaParada.eta) : '—'}`)
         else if (item.estado === 'REGRESANDO') rows.push(`→ ${ALMACENES.find((a) => a.id === item.almacenBase)?.nombre ?? item.almacenBase}`)
+        if (item.desvio) rows.push(`Desvío por urgencia: va a cargar ${item.desvio.pedidoUrgente} (vence ${horaDe(item.desvio.venceUrgente)})`)
       } else if (hit.kind === 'pedido') {
         const item = hit.item
         rows.push(`${item.id} · ${item.cantidad} paq.${etiquetaLote(item) ? ` (${etiquetaLote(item)})` : ''} · ${item.clienteId}`, `${NOMBRES_ESTADO_PEDIDO[item.estado]}${item.vehiculoId ? ` · ${item.vehiculoId}` : ''}`, `Plazo: ${readableSimTime(item.deadline)}`)
@@ -264,7 +264,7 @@ export function MapCanvas({ snapshot, selectedId, onSelect, ref, capas, seleccio
         else if (item.eta) rows.push(`ETA: ${readableSimTime(item.eta)}`)
       } else if (hit.kind === 'almacen') {
         const config = ALMACENES.find((a) => a.id === hit.item.id)
-        rows.push(config?.nombre ?? hit.item.id, hit.item.stock === null ? 'Stock infinito' : `Stock: ${hit.item.stock} unidades`, `Unidades estacionadas: ${hit.parked.length}${hit.parked.some((p) => p.enParada) ? ` (en ${(scene.current.snapshot.paradaComida?.nombre ?? 'parada de comida').toLowerCase()})` : ''}`)
+        rows.push(config?.nombre ?? hit.item.id, hit.item.stock === null ? 'Stock infinito' : `Stock: ${hit.item.stock} unidades`, `Unidades estacionadas: ${hit.parked.length}${hit.parked.some((p) => p.enParada) ? ` (${hit.parked.filter((p) => p.enParada).length} almorzando)` : ''}`)
       } else {
         rows.push(`Bloqueo ${hit.item.id}`, `${readableSimTime(hit.item.inicio)} → ${readableSimTime(hit.item.fin)}`)
       }

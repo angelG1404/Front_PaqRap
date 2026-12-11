@@ -19,8 +19,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Cambios del cliente sobre la flota:
- * (1) mantenimiento preventivo desde archivo ("mant preventivo.m1.m2", aaaammdd:TTNN): 48 h fuera de servicio desde
- *     las 00:00; si está en ruta a esa hora vuelve de inmediato; el planificador evita rutas que crucen el inicio;
+ * (1) mantenimiento preventivo desde archivo ("mant preventivo.m1.m2", aaaammdd:TTNN): fuera de servicio todo el día
+ *     (00:00 a 23:59); si está en ruta a esa hora vuelve de inmediato; el planificador evita rutas que crucen el inicio;
  * (2) velocidad de cada tipo de unidad como parámetro;
  * (3) al inicio de cualquier escenario todas las unidades parten del almacén central;
  * (4) al cambiar de turno el conductor releva en el punto donde está la unidad, sin tiempo perdido.
@@ -63,8 +63,8 @@ class MantenimientoYFlotaTest {
     }
 
     @Test
-    void unaUnidadLibreQuedaFueraDeServicio48HorasDesdeLas00() {
-        // TA01 tiene mantenimiento el 01/01: de 00:00 del día 1 a 00:00 del día 3. La corrida empieza a las 08:00.
+    void unaUnidadLibreQuedaFueraDeServicioDe00a2359DelDia() {
+        // TA01 tiene mantenimiento el 01/01: de 00:00 a 23:59 del día 1 (vuelve a las 00:00 del día 2). La corrida empieza a las 08:00.
         SimulationEngine m = motor(Map.of("auto", 2), 8.0, List.of(pedido("P1", 30, 20, 3, 8.0, 24)), null);
         assertEquals(1, m.programarMantenimientos(List.of(MantenimientoSim.leer("20260101:TA01"))));
         VehiculoSim ta01 = unidad(m, "TA01");
@@ -73,9 +73,13 @@ class MantenimientoYFlotaTest {
         assertEquals("TA02", m.pedidos.get("P1").vehiculoId, "la unidad en mantenimiento no recibe rutas");
         assertThrows(IllegalStateException.class, () -> m.registrarAveria("TA01", 1));
 
-        hasta(m, 47.9);
-        assertEquals(VehiculoSim.Estado.MANTENIMIENTO, ta01.estado, "sigue fuera de servicio hasta cumplir 48 h");
-        hasta(m, 48.1);
+        Map<String, Object> mt = SnapshotMapper.mantenimiento(m.mantenimientos.get(0));
+        assertEquals("01d00h00m", mt.get("desde"));
+        assertEquals("01d23h59m", mt.get("hasta"), "el día completo, hasta las 23:59");
+
+        hasta(m, 23.95);
+        assertEquals(VehiculoSim.Estado.MANTENIMIENTO, ta01.estado, "sigue fuera de servicio hasta las 23:59");
+        hasta(m, 24.1);
         assertEquals(VehiculoSim.Estado.LIBRE, ta01.estado);
         assertEquals(MantenimientoSim.Estado.CUMPLIDO, m.mantenimientos.get(0).estado);
     }

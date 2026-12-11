@@ -18,9 +18,18 @@ export const MAP_THEME = {
 }
 /** Hora (HH:MM) de un simTime DDdHHhMMm, sin el día. */
 export const horaDe = (simTime: string) => /^\d+d(\d{2})h(\d{2})m$/.exec(simTime)?.slice(1).join(':') ?? simTime
-/** Estado que se muestra de una unidad: en almuerzo o cena se indica junto con lo que estaba haciendo. */
-export function nombreEstadoVehiculo(vehicle: { estado: EstadoVehiculo; enParada?: boolean }, parada?: { nombre: string }): string {
-  return vehicle.enParada ? `En ${(parada?.nombre ?? 'parada de comida').toLowerCase()} · ${NOMBRES_ESTADO_VEHICULO[vehicle.estado]}` : NOMBRES_ESTADO_VEHICULO[vehicle.estado]
+type UnidadConEstado = { estado: EstadoVehiculo; enParada?: boolean; mantenimiento?: { estado: string } | null; desvio?: unknown; deBaja?: boolean }
+/** En mantenimiento preventivo: ya en el almacén central o volviendo a él (a las 00:00 deja su ruta). */
+export const enMantenimiento = (vehicle: UnidadConEstado) => vehicle.estado === 'MANTENIMIENTO' || vehicle.mantenimiento?.estado === 'EN_CURSO'
+/** Estado que se muestra de una unidad: el mantenimiento manda; en su almuerzo se indica junto con lo que estaba haciendo. */
+export function nombreEstadoVehiculo(vehicle: UnidadConEstado): string {
+  const base = nombreEstadoBase(vehicle)
+  return vehicle.deBaja ? `${base} · se retira al quedar libre` : base
+}
+function nombreEstadoBase(vehicle: UnidadConEstado): string {
+  if (enMantenimiento(vehicle)) return vehicle.estado === 'MANTENIMIENTO' ? NOMBRES_ESTADO_VEHICULO.MANTENIMIENTO : `${NOMBRES_ESTADO_VEHICULO.MANTENIMIENTO} · vuelve al central`
+  if (vehicle.desvio) return `Desvío por urgencia${vehicle.enParada ? ' · en almuerzo' : ''}`
+  return vehicle.enParada ? `En almuerzo · ${NOMBRES_ESTADO_VEHICULO[vehicle.estado]}` : NOMBRES_ESTADO_VEHICULO[vehicle.estado]
 }
 
 export type EstadoCarga = Semaforo | 'VACIO'

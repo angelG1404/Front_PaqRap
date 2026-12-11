@@ -31,7 +31,6 @@ public final class SnapshotMapper {
             if (!m.config.esDiario()) snap.put("velocidadesDisponibles", SimulationClock.VELOCIDADES_SIMULACION);
             snap.put("algoritmo", m.algoritmo.nombre());
             snap.put("umbralesSemaforo", Map.of("verdeMinPct", m.config.verdeMinPct(), "ambarMinPct", m.config.ambarMinPct()));
-            snap.put("paradaComida", paradaComida(m));
 
             List<Map<String, Object>> vehiculos = new ArrayList<>();
             for (VehiculoSim v : m.vehiculos) vehiculos.add(vehiculo(m, v));
@@ -116,21 +115,6 @@ public final class SnapshotMapper {
         return lista;
     }
 
-    /** Parada de comida de la flota (almuerzo 14:00–15:00 o cena 19:00–20:00): la que está en curso o, si no hay una, la próxima. */
-    private static Map<String, Object> paradaComida(SimulationEngine m) {
-        HorarioComidas.Ventana v = HorarioComidas.actualOProxima(m.ahora);
-        Map<String, Object> am = new LinkedHashMap<>();
-        am.put("tipo", v.parada().tipo());
-        am.put("nombre", v.parada().nombre());
-        am.put("activo", m.paradaActiva());
-        am.put("inicio", SimTime.formato(v.inicio()));
-        am.put("fin", SimTime.formato(v.fin()));
-        am.put("inicioIso", SimTime.iso(m.fechaBase, v.inicio()));
-        am.put("finIso", SimTime.iso(m.fechaBase, v.fin()));
-        am.put("duracionMin", (int) Math.round(v.parada().duracionHoras() * 60));
-        return am;
-    }
-
     /** Todos los atributos de una avería (entidad Averia): se actualizan con el remolque y al resolverse. */
     static Map<String, Object> averia(SimulationEngine m, AveriaSim a) {
         Map<String, Object> am = new LinkedHashMap<>();
@@ -207,8 +191,9 @@ public final class SnapshotMapper {
         vm.put("x", redondear(v.x));
         vm.put("y", redondear(v.y));
         vm.put("estado", v.estado.name());
-        // El estado de la ruta se conserva; este indicador dice que la unidad está detenida por almuerzo o cena.
+        // El estado de la ruta se conserva; este indicador dice que la unidad está detenida por su almuerzo.
         vm.put("enParada", m.enParada(v));
+        vm.put("almuerzo", almuerzo(m, v));
         AlmacenSim base = v.estado == VehiculoSim.Estado.REGRESANDO && v.destinoAlmacen != null ? v.destinoAlmacen : v.almacen;
         vm.put("almacenBase", base.id);
         vm.put("carga", v.carga);
@@ -222,7 +207,7 @@ public final class SnapshotMapper {
             restantes.addAll(v.paradas.subList(Math.min(v.indiceParada, v.paradas.size()), v.paradas.size()));
             restantes.addAll(v.planPendiente); // su próxima ruta, que sale al volver al almacén
         } else if (v.estado == VehiculoSim.Estado.REGRESANDO || v.estado == VehiculoSim.Estado.LIBRE) {
-            // Libre con plan: ruta asignada durante una parada de comida, sale al terminar.
+            // Libre con plan: ruta asignada durante su almuerzo, sale al terminar.
             restantes.addAll(v.planPendiente);
         }
         vm.put("ruta", ruta(m, v));
@@ -265,10 +250,40 @@ public final class SnapshotMapper {
         } else {
             vm.put("averia", null);
         }
+        vm.put("deBaja", v.deBaja);
         vm.put("mantenimiento", v.mantenimiento == null ? null : mantenimiento(v.mantenimiento));
+        if (v.desvio != null) {
+            Map<String, Object> dm = new LinkedHashMap<>();
+            dm.put("almacen", v.desvio.almacenId());
+            dm.put("desde", SimTime.formato(v.desvio.desdeHoras()));
+            dm.put("lotesDevueltos", v.desvio.lotesDevueltos());
+            dm.put("pedidoUrgente", v.desvio.urgenteId());
+            dm.put("venceUrgente", SimTime.formato(v.desvio.plazoUrgente()));
+            vm.put("desvio", dm);
+        } else {
+            vm.put("desvio", null);
+        }
         double proximo = m.proximoMantenimiento(v.id);
         vm.put("proximoMantenimiento", Double.isFinite(proximo) ? SimTime.formato(proximo) : null);
         return vm;
+    }
+
+    /**
+     * Almuerzo de la unidad en el turno actual: ALMORZANDO (en curso), TOMADO (ya almorzó en este turno) o PENDIENTE
+     * (almorzará si queda libre en el almacén desde {@code desde} y, a más tardar, de {@code inicio} a {@code fin}).
+     */
+    private static Map<String, Object> almuerzo(SimulationEngine m, VehiculoSim v) {
+        int turno = HorarioComidas.turno(m.ahora);
+        HorarioComidas.Ventana actual = v.comidas.enCurso(m.ahora);
+        HorarioComidas.Ventana delTurno = v.comidas.almuerzoDelTurno(turno);
+        String estado = actual != null ? "ALMORZANDO" : v.comidas.almorzoEnTurno(m.ahora) ? "TOMADO" : "PENDIENTE";
+        HorarioComidas.Ventana w = actual != null ? actual : delTurno;
+        Map<String, Object> am = new LinkedHashMap<>();
+        am.put("estado", estado);
+        am.put("inicio", SimTime.formato(w.inicio()));
+        am.put("fin", SimTime.formato(w.fin()));
+        am.put("desde", SimTime.formato(Math.max(m.ahora, v.comidas.inicioPreferido(turno))));
+        return am;
     }
 
     static Map<String, Object> mantenimiento(MantenimientoSim mt) {
@@ -277,7 +292,7 @@ public final class SnapshotMapper {
         mm.put("vehiculoId", mt.vehiculoId);
         mm.put("fecha", mt.fecha.toString());
         mm.put("desde", SimTime.formato(mt.inicioHoras));
-        mm.put("hasta", SimTime.formato(mt.finHoras));
+        mm.put("hasta", SimTime.formato(mt.finHoras - 1.0 / 60)); // 23:59 del día del mantenimiento
         mm.put("estado", mt.estado.name());
         mm.put("retornoForzado", mt.retornoForzado);
         mm.put("pedidosDevueltos", mt.pedidosDevueltos);
@@ -348,7 +363,7 @@ public final class SnapshotMapper {
         int averiados = 0, enMovimiento = 0, enParada = 0, enMantenimiento = 0;
         for (VehiculoSim v : m.vehiculos) {
             String clave = v.tipo == VehicleType.AUTO ? "auto" : v.tipo == VehicleType.MOTO ? "moto" : "bicicleta";
-            flota.merge(clave, 1, Integer::sum);
+            if (!v.deBaja) flota.merge(clave, 1, Integer::sum); // las dadas de baja ya no cuentan en la flota
             if (v.estado == VehiculoSim.Estado.AVERIADO) averiados++;
             if (m.enParada(v)) enParada++;
             if (v.estado == VehiculoSim.Estado.MANTENIMIENTO) enMantenimiento++;
@@ -372,6 +387,7 @@ public final class SnapshotMapper {
         mm.put("vehiculosAveriados", averiados);
         mm.put("vehiculosEnParada", enParada);
         mm.put("vehiculosEnMantenimiento", enMantenimiento);
+        mm.put("desviosPorUrgencia", m.desvios);
         mm.put("pedidosPorIngresar", m.pedidosPorIngresar());
         return mm;
     }

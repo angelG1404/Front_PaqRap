@@ -87,6 +87,15 @@ export async function cargarBloqueosEnCorrida(runId: string, file: File): Promis
   return solicitar(`/api/escenarios/${runId}/bloqueos`, archivo(file), 'No se pudo conectar con el servidor.', 'No se pudieron cargar los bloqueos')
 }
 
+/** Resultado de cargar un archivo de pedidos en la operación diaria. */
+export interface CargaPedidosDiaria { registrados: number; programados: number; mes: string; errores: { linea: number; mensaje: string }[] }
+
+/** Carga un archivo de pedidos (formato de ventas) en la operación diaria: los que ya pasaron entran ahora; los futuros, a su hora. */
+export async function cargarPedidosEnCorrida(runId: string, file: File): Promise<CargaPedidosDiaria> {
+  if (USE_MOCK) throw new Error('La carga de pedidos requiere el backend real (VITE_USE_MOCK=false).')
+  return solicitar(`/api/escenarios/${runId}/pedidos`, archivo(file), 'No se pudo conectar con el servidor.', 'No se pudieron cargar los pedidos')
+}
+
 export async function registrarAveria(runId: string, vehiculoId: string, tipo: 1 | 2 | 3): Promise<AveriaRegistrada> {
   if (USE_MOCK) throw new Error('Las averías requieren el backend real (VITE_USE_MOCK=false).')
   return solicitar(`/api/escenarios/${runId}/averias`, json({ vehiculoId, tipo }), 'No se pudo conectar con el servidor.', 'No se pudo registrar la avería', 201)
@@ -97,6 +106,19 @@ export async function getActividadAlmacen(runId: string, almacenId: string, hora
   if (USE_MOCK) throw new Error('La actividad por almacén requiere el backend real (VITE_USE_MOCK=false).')
   const consulta = horas ? `?horas=${horas}` : ''
   return solicitar(`/api/escenarios/${runId}/almacenes/${almacenId}/actividad${consulta}`, undefined, 'No se pudo conectar con el servidor.', 'No se pudo obtener la actividad del almacén')
+}
+
+/** Unidades por tipo de la flota vigente ({ auto, moto, bicicleta }). */
+export type FlotaCorrida = { auto: number; moto: number; bicicleta: number }
+export async function getFlota(runId: string): Promise<FlotaCorrida> {
+  if (USE_MOCK) throw new Error('La flota requiere el backend real (VITE_USE_MOCK=false).')
+  return solicitar(`/api/escenarios/${runId}/flota`, undefined, 'No se pudo conectar con el servidor.', 'No se pudo obtener la flota')
+}
+
+/** Operación diaria: cambia en vivo la cantidad de unidades (las nuevas aparecen en el central; las que sobran se retiran al quedar libres). */
+export async function ajustarFlota(runId: string, flota: FlotaCorrida): Promise<FlotaCorrida> {
+  if (USE_MOCK) throw new Error('La flota requiere el backend real (VITE_USE_MOCK=false).')
+  return solicitar(`/api/escenarios/${runId}/flota`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(flota) }, 'No se pudo conectar con el servidor.', 'No se pudo cambiar la flota')
 }
 
 /** Configuración vigente de una corrida: reglas de avería, almacenes y capacidades de unidad. */

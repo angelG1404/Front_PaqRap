@@ -160,9 +160,11 @@ class ConfiguracionCorridaTest {
         assertTrue(m.vehiculos.stream().filter(v -> v.tipo == com.paqrap.model.VehicleType.BICI).allMatch(v -> v.tipo.getCapacity() == 4),
                 "el enum base no cambia; la configuración es de la corrida");
 
-        // Achicar el lote (moto de 5) vuelve a fraccionar los lotes que aún no salieron (entra en el almuerzo: espera el fin).
-        SimulationEngine n = motor(null, pedidos("01d14h10m:30,20,c2,20,36"));
-        n.tick(14.2); // el pedido ingresa en pleno almuerzo: queda sin salir hasta las 15:00
+        // Achicar el lote (moto de 5) vuelve a fraccionar los lotes que aún no salieron. Para que no salgan, toda la flota
+        // está en mantenimiento el día 01 (hasta las 23:59): el pedido de las 23:50 espera a las 00:00.
+        SimulationEngine n = motor(null, pedidos("01d23h50m:30,20,c2,20,36"));
+        n.programarMantenimientos(n.vehiculos.stream().map(v -> MantenimientoSim.leer("20260101:" + v.id)).toList());
+        n.tick(23.9);
         assertEquals(List.of(4, 8, 8), n.pedidos.values().stream().map(p -> p.cantidad).sorted().toList(), "lotes de moto (8) + resto");
         n.aplicarConfiguracion(new ConfiguracionCorrida(null, null, List.of(new VehiculoCfg("moto", 5, null, null))));
         assertEquals(5, n.capacidadDe(com.paqrap.model.VehicleType.MOTO));

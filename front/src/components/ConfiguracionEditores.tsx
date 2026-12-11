@@ -47,3 +47,13 @@ export function CapacidadesEditor({ valor, onChange }: { valor: ConfigVehiculo[]
       <td><Numero etiqueta={`Velocidad de ${v.tipo}`} valor={v.velocidadKmH ?? NaN} min={1} max={120} onChange={(k) => onChange(valor.map((x) => x.tipo === v.tipo ? { ...x, velocidadKmH: k } : x))} /> km/h</td><td>S/ {(v.costoPorKm ?? 0).toFixed(2)}</td></tr>)}
   </tbody></table></div>
 }
+
+/** Cantidad de unidades por tipo (operación diaria, en vivo). */
+export function CantidadFlotaEditor({ valor, onChange }: { valor: { auto: number; moto: number; bicicleta: number }; onChange: (v: { auto: number; moto: number; bicicleta: number }) => void }) {
+  const filas = [['auto', 'AUTO'], ['moto', 'MOTO'], ['bicicleta', 'BICICLETA']] as const
+  return <div className="table-scroll"><table className="fleet-table cfg-table"><thead><tr><th>TIPO</th><th>UNIDADES</th></tr></thead><tbody>
+    {filas.map(([clave, tipo]) => <tr key={clave}><td>{NOMBRES_TIPO[tipo]}</td>
+      <td><Numero etiqueta={`Cantidad de ${clave}`} valor={valor[clave]} min={0} max={999} onChange={(n) => onChange({ ...valor, [clave]: n })} /></td></tr>)}
+    <tr><td><strong>Total</strong></td><td><strong>{[valor.auto, valor.moto, valor.bicicleta].every(Number.isFinite) ? valor.auto + valor.moto + valor.bicicleta : '—'} unidades</strong></td></tr>
+  </tbody></table></div>
+}

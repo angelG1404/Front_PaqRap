@@ -119,7 +119,8 @@ Formatos:
 - Bloqueos: `DDdHHhMMm-DDdHHhMMm:x1,y1,x2,y2,…` — tramos horizontales o verticales.
 
 El **día 01** del archivo corresponde a las 00:00 de la *fecha de inicio* elegida en Parámetros. En la
-operación diaria, el día 01 es **hoy**.
+operación diaria, el día de bloqueos y pedidos cargados por archivo es un **día del mes en curso**
+(`01d01h10m` = día 1 de este mes a las 01:10).
 
 ## 7. Guion de pruebas
 
@@ -151,8 +152,27 @@ Tarda unos 25 s.
 5. **Registrar avería**: elige una unidad *en ruta* y el tipo. Esperado: el ícono se pone rojo con `!`, sus
    pedidos pasan a otra unidad al instante y la avería aparece en *Averías activas*. Tipo 1 dura 2 h; tipos
    2 y 3 se remolcan al Almacén Central a las 4 h.
+   - **Cantidad de unidades en vivo** (botón *Configuración*): cambia autos, motos y bicicletas con la operación en
+     marcha. Las nuevas aparecen libres en el almacén central (TA29, TA30…); al reducir se retiran primero las
+     libres y las ocupadas terminan lo que llevan y se retiran al quedar libres.
+   - **Carga de pedidos por archivo** (panel *Registrar pedido*, debajo del formulario): mismo formato que los
+     archivos de ventas (`##d##h##m:posX,posY,cIdCliente,qq,hl`, p. ej. `10d23h00m:1,49,c9999,70,4`). Si ese
+     momento ya pasó, el pedido entra ahora y su plazo corre desde ahora; si es futuro, entra a esa hora. La línea
+     sin hora (`1,49,c9999,70,4`) entra al momento.
 6. Pestañas **Vehículos** y **Pedidos**: filtra por estado, busca por ID y haz clic para centrar el mapa y
    abrir el panel de la unidad (ETA, destino, carga y ruta planificada con sus paradas).
+
+### Prueba 1b · Replanificación por urgencia (prueba OpeDiaDia del curso)
+
+1. Carga el bloqueo `01d01h10m-31d23h40m:23,17,28,17` (*Cargar bloqueos*).
+2. Primera ronda: 16 pedidos de 90 paquetes con plazo 36 h en (62–69, 47/49), a mano (cada uno ≥ 20 s).
+   Esperado: casi toda la flota sale al noreste.
+3. Cuando la última unidad en salir lleve ≥ 4 km, carga por archivo la segunda ronda: 16 pedidos de 70 paquetes
+   con plazo 4 h en (1–8, 47/49).
+4. Esperado: en segundos, las unidades en ruta cuya carga puede esperar (plazo de 36 h) **dejan su ruta**: la
+   cabecera muestra *↺ N unidades desviadas por urgencia*, la fila y el panel de cada una dicen *Desvío por
+   urgencia* (a qué almacén va y por qué pedido). Vuelven al almacén desde el que llegan antes a los urgentes,
+   salen con ellos, y lo que llevaban vuelve a la cola y se entrega después, dentro de sus 36 h.
 
 > En tiempo real los vehículos avanzan despacio (una bicicleta recorre 1 km en 5 min). Es el
 > comportamiento esperado del escenario día a día.
@@ -229,6 +249,8 @@ curl -X POST http://localhost:8081/api/pedidos -H "Content-Type: application/jso
 | POST | `/api/escenarios/{runId}/detener` | Detiene la corrida y publica el resumen |
 | POST | `/api/escenarios/{runId}/averias` | `{ vehiculoId, tipo: 1\|2\|3 }` → reasigna sus pedidos |
 | POST | `/api/escenarios/{runId}/bloqueos` | Agrega bloqueos a una corrida en curso |
+| POST | `/api/escenarios/{runId}/pedidos` | Operación diaria: carga un archivo de pedidos (formato de ventas) |
+| GET/PUT | `/api/escenarios/{runId}/flota` | Operación diaria: unidades por tipo `{ auto, moto, bicicleta }` (PUT cambia la flota en vivo) |
 | POST | `/api/pedidos` | Registra un pedido en la operación diaria (201) |
 | GET | `/api/pedidos/{id}` | Detalle de un pedido |
 | WS | `/ws` → `/topic/sim/{runId}` | Snapshot completo cada segundo |
@@ -255,8 +277,26 @@ métricas de costo y distancia, y los estados `AVERIADO` (vehículo) y `DETENIDA
   de las 15:00. Tipos 2 y 3 se remolcan al central a las 4 h. Los pedidos no entregados se reasignan.
 - **Colapso**: la corrida se detiene cuando el primer pedido incumple su plazo (criterio a confirmar con el
   profesor, como indica la arquitectura).
-- **No modelado aún**: hora de alimentación por turno y mantenimientos programados (el parser de
-  mantenimientos existe, pero el motor no los usa).
+- **Almuerzo por unidad**: no hay un horario común. En cada turno (07–15, 15–23, 23–07) cada unidad se detiene
+  1 h, en cualquier momento salvo la primera y la última hora del turno (empieza entre inicio+1 e inicio+6). Si queda
+  libre en el almacén desde su hora preferida, almuerza ahí; si a su **hora límite** aún no almorzó, almuerza
+  donde esté (detiene el viaje o la descarga). La hora límite se escalona por unidad en todo el turno (TA01 a las
+  13:00, TA02 a las 12:00 … TA06 a las 08:00, y así sucesivamente), para que la flota no se detenga toda a la vez.
+  El planificador sabe si cada unidad ya almorzó en el turno y lo descuenta de sus llegadas.
+- **Mantenimiento preventivo** (archivo opcional, registros `aaaammdd:TTNN`, p. ej. `20261203:TA01`): la unidad
+  no está disponible todo ese día, de 00:00 a 23:59. Si a las 00:00 está en ruta, vuelve de inmediato al almacén
+  central aunque no haya entregado (sus pedidos se replanifican); el planificador evita asignarle rutas que crucen
+  esa hora. En la lista de vehículos aparece como *En mantenimiento* (también mientras vuelve al central).
+- **Flota por defecto**: 28 autos, 52 motos y 64 bicicletas (144 unidades), en las simulaciones y en la operación
+  diaria. En la operación diaria la cantidad se cambia en vivo.
+- **Stock de los intermedios** (1000 paquetes, se recargan a las 23:59:59): una unidad que termina vuelve al almacén más
+  cercano que pueda llenarla (descontando lo que van a retirar las que ya van hacia él); el central siempre puede. El
+  planificador no cuenta con salidas desde un intermedio agotado: esa unidad sale del almacén con stock más cercano.
+- **Replanificación por urgencia**: tras cada plan, si quedan lotes con plazo dentro de las próximas 8 h que no
+  llegarían a tiempo, se desvían unidades en ruta cuya carga tiene al menos 12 h de plazo: dejan su ruta, vuelven
+  al almacén desde el que llegan antes a un urgente (su carga vuelve a la cola, y al stock si es un intermedio) y
+  salen con los urgentes. Se desvían, primero las que llegan antes, solo las que llegarían a tiempo y hasta cubrir
+  los paquetes en riesgo. No se desvía una unidad que está descargando, rescatando o yendo a mantenimiento.
 
 ## 11. Problemas frecuentes
 

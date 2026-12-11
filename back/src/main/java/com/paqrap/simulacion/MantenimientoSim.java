@@ -9,15 +9,15 @@ import java.util.regex.Pattern;
 /**
  * Mantenimiento preventivo programado de una unidad, leído del archivo {@code mant preventivo.m1.m2}
  * (registros {@code aaaammdd:TTNN}). Desde las 00:00 del día indicado la unidad no está disponible durante
- * {@link #HORAS_FUERA_DE_SERVICIO} h, sea cual sea su tipo. Si a esa hora está en ruta, vuelve de inmediato al
+ * todo ese día (de 00:00 a 23:59), sea cual sea su tipo. Si a esa hora está en ruta, vuelve de inmediato al
  * almacén central aunque no haya entregado sus pedidos; el planificador evita asignarle rutas que crucen el inicio.
  */
 public final class MantenimientoSim {
 
     enum Estado { PROGRAMADO, EN_CURSO, CUMPLIDO }
 
-    /** Todo mantenimiento planificado deja la unidad fuera de servicio 48 h, independiente de su tipo. */
-    static final double HORAS_FUERA_DE_SERVICIO = 48.0;
+    /** El mantenimiento ocupa el día completo: de 00:00 a 23:59 (vuelve al servicio a las 00:00 del día siguiente). */
+    static final double HORAS_FUERA_DE_SERVICIO = 24.0;
 
     private static final Pattern REGISTRO = Pattern.compile("^(\\d{8}):([A-Za-z]{2})(\\d{2})$");
     private static final DateTimeFormatter FECHA = DateTimeFormatter.ofPattern("uuuuMMdd");

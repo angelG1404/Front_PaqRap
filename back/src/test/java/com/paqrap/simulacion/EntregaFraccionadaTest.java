@@ -58,14 +58,15 @@ class EntregaFraccionadaTest {
     @Test
     void tresMotosAtiendenALaVezUnPedidoDe24() {
         // Solo motos (8 paquetes c/u): el pedido de 24 a 13 km del central sale en 3 motos a la vez y llega en ~0.5 h.
-        SimulationEngine m = motor(Map.of("moto", 3), List.of(pedido("P1", 40, 14, 24, 8.0, 3)));
-        correrHasta(m, 10.0);
+        // A las 11:30 las tres ya almorzaron en el almacén (desde las 08:00, 09:00 y 10:00, escalonadas).
+        SimulationEngine m = motor(Map.of("moto", 3), List.of(pedido("P1", 40, 14, 24, 11.5, 3)));
+        correrHasta(m, 13.5);
         List<PedidoSim> lotes = m.pedidos.values().stream().filter(p -> p.origenId.equals("P1")).toList();
         assertEquals(3, lotes.size());
         assertTrue(lotes.stream().allMatch(p -> p.estado == PedidoSim.Estado.ENTREGADO), "los 3 lotes se entregan");
         assertEquals(3, lotes.stream().map(p -> p.vehiculoId).distinct().count(), "cada lote en una moto distinta");
         for (PedidoSim p : lotes) {
-            assertEquals(8.0 + 13.0 / 25.0, p.llegadaHoras, 0.05, "las tres salen juntas y llegan a la vez");
+            assertEquals(11.5 + 13.0 / 25.0, p.llegadaHoras, 0.05, "las tres salen juntas y llegan a la vez");
             assertFalse(p.atrasado(m.getAhora()));
         }
         SimulationEngine.ConteoPedidos conteo = m.conteoPedidos();
@@ -78,15 +79,16 @@ class EntregaFraccionadaTest {
     void losLotesQueViajanEnLaMismaUnidadSeDescarganEnUnaSolaParada() {
         // Un auto (24) y una moto (lote de 8): el auto, más rápido, lleva los lotes; llegan juntos y la descarga dura
         // 1 h en total, no 1 h por lote. (Con una flota solo de autos el lote sería 24 y el pedido no se fraccionaría.)
-        SimulationEngine m = motor(Map.of("auto", 1, "moto", 1), List.of(pedido("P1", 40, 14, 24, 8.0, 4)));
-        correrHasta(m, 11.0);
+        // A las 11:30 ambas ya almorzaron en el almacén.
+        SimulationEngine m = motor(Map.of("auto", 1, "moto", 1), List.of(pedido("P1", 40, 14, 24, 11.5, 4)));
+        correrHasta(m, 13.0);
         List<PedidoSim> lotes = m.pedidos.values().stream().filter(p -> p.origenId.equals("P1")).toList();
         assertEquals(3, lotes.size());
         assertTrue(lotes.stream().allMatch(p -> p.estado == PedidoSim.Estado.ENTREGADO));
         VehiculoSim auto = m.vehiculos.stream().filter(v -> v.tipo == VehicleType.AUTO).findFirst().orElseThrow();
         List<PedidoSim> enAuto = lotes.stream().filter(p -> p.vehiculoId.equals(auto.id)).toList();
         assertTrue(enAuto.size() >= 2, "el auto lleva varios lotes en una sola ruta");
-        double llegada = 8.0 + 13.0 / 40.0;
+        double llegada = 11.5 + 13.0 / 40.0;
         for (PedidoSim p : enAuto) {
             assertEquals(llegada, p.llegadaHoras, 0.05);
             assertEquals(llegada + 1.0, p.entregadoHoras, 0.05, "una sola hora de descarga para todos sus lotes");

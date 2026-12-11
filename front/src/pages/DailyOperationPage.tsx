@@ -6,6 +6,7 @@ import { cargarBloqueosEnCorrida, getEscenariosActivos, iniciarEscenario, USE_MO
 import { localIso } from '../services/simulationTime'
 import { RegistroPedidoForm, type CoordenadasPedido } from '../components/RegistroPedidoForm'
 import { RegistroAveriaForm } from '../components/RegistroAveriaForm'
+import { CargaPedidosArchivo } from '../components/CargaPedidosArchivo'
 import { MapPageHeader } from './MapPageHeader'
 import { ALGORITMOS, FLOTA, GRID_ALTO, GRID_ANCHO, UMBRALES_SEMAFORO, crearConfiguracionPorDefecto } from '../config/defaults'
 import { BotonConfiguracion } from '../components/ConfiguracionCorridaModal'
@@ -96,10 +97,10 @@ export function DailyOperationPage() {
   }
 
   return <div className={`map-page daily-page ${vista.pantallaCompleta ? 'fullscreen' : ''}`}>
-    <MapPageHeader snapshot={snapshot} escenario="DIARIO" colapsado={vista.encabezadoOculto} onAlternarColapso={vista.alternarEncabezado} acciones={!USE_MOCK && <><BotonConfiguracion runId={activeRunId} /><label className="upload-pill"><Icon name="upload" />Cargar bloqueos<input type="file" accept=".txt,.csv" className="sr-only" onChange={(e) => { void handleBloqueos(e.target.files?.[0]); e.target.value = '' }} /></label></>} />
+    <MapPageHeader snapshot={snapshot} escenario="DIARIO" colapsado={vista.encabezadoOculto} onAlternarColapso={vista.alternarEncabezado} acciones={!USE_MOCK && <><BotonConfiguracion runId={activeRunId} editarFlota /><label className="upload-pill" title="Formato DDdHHhMMm-DDdHHhMMm:x1,y1,x2,y2,… · el día es un día del mes en curso (01d01h10m = día 1 de este mes a las 01:10)"><Icon name="upload" />Cargar bloqueos<input type="file" accept=".txt,.csv" className="sr-only" onChange={(e) => { void handleBloqueos(e.target.files?.[0]); e.target.value = '' }} /></label></>} />
     {avisoBloqueos && <p role="status" className={`workspace-feedback ${avisoBloqueos.error ? 'error' : ''}`}>{avisoBloqueos.texto}</p>}
     <MapaEnVivo snapshot={snapshot} estadoConexion={estadoConexion} escenario="DIARIO" pantallaCompleta={vista.pantallaCompleta} onPantallaCompleta={vista.alternarPantallaCompleta} etiquetaRegistro="Registrar pedido" seleccionandoPunto={eligiendo} puntoElegido={puntoElegido} onElegirPunto={(pickedX, pickedY) => { setCoordenadas({ x: String(pickedX), y: String(pickedY) }); setEligiendo(false) }} onCancelarSeleccion={() => setEligiendo(false)}
-      panelRegistrar={<RegistroPedidoForm coordenadas={coordenadas} setCoordenadas={setCoordenadas} eligiendo={eligiendo} onElegir={() => setEligiendo(true)} onCancelar={() => setEligiendo(false)} disponible={disponible} />}
+      panelRegistrar={<><RegistroPedidoForm coordenadas={coordenadas} setCoordenadas={setCoordenadas} eligiendo={eligiendo} onElegir={() => setEligiendo(true)} onCancelar={() => setEligiendo(false)} disponible={disponible} />{!USE_MOCK && <CargaPedidosArchivo runId={activeRunId} disponible={disponible} />}</>}
       panelAverias={!USE_MOCK ? <RegistroAveriaForm runId={activeRunId} vehiculos={snapshot?.vehiculos ?? []} disponible={disponible} /> : undefined} />
   </div>
 }

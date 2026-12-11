@@ -29,8 +29,8 @@ public final class ScenarioDefaults {
             new AlmacenDef("INTERMEDIO_ESTE", "Almacén Intermedio Este", 57, 27, false)
     );
 
-    /** Flota del enunciado: 10 autos, 15 motos y 12 bicicletas. */
-    public static final Map<String, Integer> FLOTA = Map.of("auto", 10, "moto", 15, "bicicleta", 12);
+    /** Flota por defecto (simulaciones y operación diaria): 28 autos, 52 motos y 64 bicicletas. */
+    public static final Map<String, Integer> FLOTA = Map.of("auto", 28, "moto", 52, "bicicleta", 64);
 
     public static final Map<String, VehicleType> TIPOS_FLOTA = Map.of(
             "auto", VehicleType.AUTO, "moto", VehicleType.MOTO, "bicicleta", VehicleType.BICI);

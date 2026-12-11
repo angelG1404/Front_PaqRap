@@ -1,6 +1,6 @@
 export type TipoVehiculo = 'AUTO' | 'MOTO' | 'BICICLETA'
 export type EstadoVehiculo = 'EN_RUTA' | 'REGRESANDO' | 'ATENDIENDO' | 'LIBRE' | 'AVERIADO' | 'MANTENIMIENTO'
-/** Mantenimiento preventivo: 48 h fuera de servicio desde las 00:00 de `fecha`. */
+/** Mantenimiento preventivo: fuera de servicio todo el día `fecha` (de 00:00 a 23:59; `hasta` = 23:59). */
 export interface MantenimientoSnap { id: string; vehiculoId: string; fecha: string; desde: string; hasta: string; estado: 'PROGRAMADO' | 'EN_CURSO' | 'CUMPLIDO'; retornoForzado: boolean; pedidosDevueltos: number }
 export type EstadoPedido = 'PENDIENTE' | 'PLANIFICADO' | 'EN_RUTA' | 'ENTREGADO'
 export type Semaforo = 'VERDE' | 'AMBAR' | 'ROJO'
@@ -34,8 +34,10 @@ export interface VehiculoSnap {
   paradas?: Parada[]
   averia?: AveriaSnap | null
   kmRecorridos?: number
-  /** Detenida por almuerzo (14:00–15:00) o cena (19:00–20:00); `estado` conserva lo que estaba haciendo. */
+  /** Detenida por su almuerzo; `estado` conserva lo que estaba haciendo. */
   enParada?: boolean
+  /** Almuerzo de la unidad en el turno actual (1 h por turno, distinta para cada unidad). */
+  almuerzo?: AlmuerzoSnap
   /** Rescate que hace esta unidad: va por los paquetes de una averiada y luego sigue con ellos. */
   rescate?: RescateSnap | null
   /** En la unidad averiada: rescates activos de sus paquetes. */
@@ -44,9 +46,17 @@ export interface VehiculoSnap {
   mantenimiento?: MantenimientoSnap | null
   /** Inicio del próximo mantenimiento programado (formato de tiempo simulado). */
   proximoMantenimiento?: string | null
+  /** Desvío por urgencia: dejó su ruta (su carga podía esperar) y vuelve a un almacén por pedidos urgentes. */
+  desvio?: DesvioSnap | null
+  /** Dada de baja en vivo (operación diaria): termina lo que lleva y se retira al quedar libre. */
+  deBaja?: boolean
 }
-/** Parada de comida de toda la flota (almuerzo 14–15 o cena 19–20): la que está en curso o, si no hay una, la próxima. */
-export interface ParadaComidaSnap { tipo: 'ALMUERZO' | 'CENA'; nombre: string; activo: boolean; inicio: string; fin: string; inicioIso: string; finIso: string; duracionMin: number }
+export interface DesvioSnap { almacen: IdAlmacen; desde: string; lotesDevueltos: number; pedidoUrgente: string; venceUrgente: string }
+/**
+ * Almuerzo de una unidad en el turno actual: ALMORZANDO (de `inicio` a `fin`), TOMADO (ya almorzó) o PENDIENTE (almuerza
+ * en el almacén si queda libre desde `desde`; si no, a más tardar de `inicio` a `fin`, donde esté).
+ */
+export interface AlmuerzoSnap { estado: 'PENDIENTE' | 'ALMORZANDO' | 'TOMADO'; inicio: string; fin: string; desde: string }
 export interface PedidoSnap {
   id: string; clienteId: string; x: number; y: number; cantidad: number; registradoEn: string; deadline: string
   /** Entrega fraccionada: lote `parte` de `partes` del pedido del cliente `pedidoOrigen` (1 de 1 si no se fraccionó). */
@@ -73,7 +83,7 @@ export interface Metricas {
   pedidosTotal: number; entregados: number; enRuta: number; pendientes: number; atrasados: number
   lotesTotal?: number; lotesEnRuta?: number; lotesPendientes?: number
   costoTotal?: number; distanciaKm?: number; flota?: { auto: number; moto: number; bicicleta: number }
-  vehiculosOperando?: number; vehiculosAveriados?: number; vehiculosEnParada?: number; vehiculosEnMantenimiento?: number; pedidosPorIngresar?: number
+  vehiculosOperando?: number; vehiculosAveriados?: number; vehiculosEnParada?: number; vehiculosEnMantenimiento?: number; pedidosPorIngresar?: number; desviosPorUrgencia?: number
 }
 export interface ResumenFinal {
   pedidosTotal: number; entregados: number; atrasados: number; noAsignados: number; costoTotal: number
@@ -96,7 +106,6 @@ export interface Snapshot {
   /** Próximos pedidos del archivo por ingresar (el total está en metricas.pedidosPorIngresar). */
   proximosPedidos?: PedidoPorLlegar[]
   algoritmo?: string
-  paradaComida?: ParadaComidaSnap
   vehiculos: VehiculoSnap[]
   pedidos: PedidoSnap[]
   almacenes: AlmacenSnap[]

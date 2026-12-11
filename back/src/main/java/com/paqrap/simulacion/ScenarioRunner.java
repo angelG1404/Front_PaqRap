@@ -47,7 +47,7 @@ public class ScenarioRunner {
     private long limitePlanMs;
     @Value("${paqrap.plan.max-iteraciones:250}")
     private int maxIteraciones;
-    @Value("${paqrap.plan.max-pedidos:60}")
+    @Value("${paqrap.plan.max-pedidos:300}")
     private int maxPedidosPorPlan;
     @Value("${paqrap.diario.auto-iniciar:true}")
     private boolean diarioAutomatico;
@@ -190,7 +190,15 @@ public class ScenarioRunner {
 
     public int agregarBloqueos(SimulationEngine motor, List<String> lineas) {
         List<BloqueoSim> nuevos = new ArrayList<>();
-        for (String linea : lineas) nuevos.add(BloqueoSim.desdeLinea(motor.siguienteIdBloqueo(), linea));
+        // En la operación diaria el día del bloqueo es un día del mes en curso (01d01h10m = día 1 de este mes a las
+        // 01:10), no un día contado desde que arrancó la operación; en las simulaciones, el día 01 es el de inicio.
+        double desfase = motor.config.esDiario() ? motor.horaInicioDelMes(motor.mesActual()) : 0;
+        for (String linea : lineas) {
+            BloqueoSim b = BloqueoSim.desdeLinea(motor.siguienteIdBloqueo(), linea);
+            b.roadblock.startTimeHours += desfase;
+            b.roadblock.endTimeHours += desfase;
+            nuevos.add(b);
+        }
         return motor.agregarBloqueos(nuevos);
     }
 

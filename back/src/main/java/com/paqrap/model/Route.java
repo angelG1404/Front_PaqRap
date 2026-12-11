@@ -127,11 +127,12 @@ public class Route {
      * Calculates arrival time and delivery timestamp for each order.
      * Service time per customer = 1.0 hour. Lotes consecutivos del mismo punto (un pedido fraccionado que viaja en la
      * misma unidad) llegan juntos y comparten esa hora de descarga.
-     * Las paradas de comida (almuerzo 14:00–15:00 y cena 19:00–20:00, {@link HorarioComidas}) detienen el viaje y la descarga: si la ruta la
-     * atraviesa, las llegadas se corren una hora.
+     * El almuerzo de la unidad ({@link HorarioComidas}: 1 h por turno, la que le toca a esta unidad) detiene el viaje y
+     * la descarga: si la ruta lo atraviesa, las llegadas siguientes se corren una hora.
      */
     public double calculateDeliveryTimesAndLateCount(double[] deliveryTimesOut) {
-        double currentTime = HorarioComidas.finSiEnParada(startTimeHours);
+        HorarioComidas comidas = vehicle.getComidas();
+        double currentTime = comidas.finSiEnParada(startTimeHours);
         Location currentLoc = depot;
         double totalLateHours = 0.0;
         AStarGridRouter router = new AStarGridRouter(71, 51);
@@ -146,10 +147,10 @@ public class Route {
                 //CAMBIO ITERACION 01
                 double dist = router.calculateDistance(currentLoc, order.getDestination(), roadblocks, currentTime);
                 double travelTime = vehicle.travelTimeHours(dist);
-                currentTime = HorarioComidas.sumarHorasDeTrabajo(currentTime, travelTime); // Travel to customer
+                currentTime = comidas.sumarHorasDeTrabajo(currentTime, travelTime); // Travel to customer
                 llegada = currentTime;
-                // Unloading / Delivery service time: 1 hour at recipient (se pausa durante almuerzo y cena)
-                currentTime = HorarioComidas.sumarHorasDeTrabajo(currentTime, 1.0);
+                // Unloading / Delivery service time: 1 hour at recipient (se pausa durante el almuerzo)
+                currentTime = comidas.sumarHorasDeTrabajo(currentTime, 1.0);
             }
 
             if (deliveryTimesOut != null && i < deliveryTimesOut.length) {
@@ -199,12 +200,11 @@ public class Route {
 
     /**
      * Peso de urgencia de un pedido al salir la ruta: crece cuanto menos holgura le queda hasta su plazo, de modo que
-     * los pedidos próximos a vencer se atienden primero (en otra unidad o antes en la secuencia). La holgura se mide en
-     * horas de trabajo: el almuerzo (14:00–15:00) y la cena (19:00–20:00) que caen antes del plazo no cuentan, porque
-     * en ellas la flota está detenida. A las 13:00, un pedido que vence a las 16:00 tiene 2 h útiles, no 3.
+     * los pedidos próximos a vencer se atienden primero (en otra unidad o antes en la secuencia). La holgura son las
+     * horas que faltan para el plazo (el almuerzo ya no es común a toda la flota: depende de la unidad que lo lleve).
      */
     public static double pesoUrgencia(Order order, double salidaHoras) {
-        double holgura = Math.max(0.5, HorarioComidas.horasDeTrabajo(salidaHoras, order.getDeadlineHours()));
+        double holgura = Math.max(0.5, order.getDeadlineHours() - salidaHoras);
         return 1.0 + HOLGURA_REFERENCIA / holgura;
     }
 
@@ -227,7 +227,8 @@ public class Route {
 
     public double costoObjetivo() {
         if (orders.isEmpty()) return 0.0;
-        double salida = HorarioComidas.finSiEnParada(startTimeHours);
+        HorarioComidas comidas = vehicle.getComidas();
+        double salida = comidas.finSiEnParada(startTimeHours);
         double t = salida;
         double km = 0.0, horasTarde = 0.0, horasRiesgo = 0.0, ponderado = 0.0;
         int tarde = 0;
@@ -243,8 +244,8 @@ public class Route {
             } else {
                 double d = router.calculateDistance(actual, order.getDestination(), roadblocks, t);
                 km += d;
-                llegada = HorarioComidas.sumarHorasDeTrabajo(t, vehicle.travelTimeHours(d));
-                t = HorarioComidas.sumarHorasDeTrabajo(llegada, 1.0);
+                llegada = comidas.sumarHorasDeTrabajo(t, vehicle.travelTimeHours(d));
+                t = comidas.sumarHorasDeTrabajo(llegada, 1.0);
             }
             primero = false;
             llegadaAnterior = llegada;
@@ -265,7 +266,7 @@ public class Route {
         // 00:00 la unidad vuelve sin entregar. Se penaliza fuerte para que el planificador lo evite.
         double excesoMantenimiento = 0.0;
         if (Double.isFinite(limiteHoras)) {
-            double fin = HorarioComidas.sumarHorasDeTrabajo(t, vehicle.travelTimeHours(kmRegreso));
+            double fin = comidas.sumarHorasDeTrabajo(t, vehicle.travelTimeHours(kmRegreso));
             excesoMantenimiento = Math.max(0.0, fin - limiteHoras);
         }
         return (excesoMantenimiento > 1e-9 ? PENALIDAD_CRUCE_MANTENIMIENTO + excesoMantenimiento * PESO_HORA_TARDE : 0.0)
@@ -278,6 +279,7 @@ public class Route {
         Vehicle clonedVehicle = new Vehicle(this.vehicle.getId(), this.vehicle.getType(), this.vehicle.getStartDepot());
         clonedVehicle.setCapacities(this.vehicle.getCapacities());
         clonedVehicle.setSpeeds(this.vehicle.getSpeeds());
+        clonedVehicle.setComidas(this.vehicle.getComidas()); // el planificador solo lo lee: se comparte
         Route copy = new Route(clonedVehicle, this.depot, this.startTimeHours, new ArrayList<>(this.orders));
         // Los bloqueos son parte del escenario: las copias de la metaheurística deben seguir viéndolos.
         copy.roadblocks = this.roadblocks;
